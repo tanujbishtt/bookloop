@@ -12,14 +12,14 @@ export interface EmptyStateProps {
 
 export function EmptyState({ title, description, actionLabel, onAction, icon }: EmptyStateProps) {
   return (
-    <div className="flex flex-col items-center rounded-[var(--radius-md)] border border-dashed border-graphite/50 bg-paper px-6 py-10 text-center">
-      <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full border border-graphite/30 bg-surface-soft text-ink">
+    <div className="sketch-box flex flex-col items-center border-[1.5px] border-dashed border-graphite/70 bg-paper px-6 py-8 text-center shadow-[var(--shadow-ink-sm)]">
+      <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full border-[1.5px] border-graphite/50 bg-surface-soft text-ink">
         {icon ?? <BookOpen className="h-6 w-6" aria-hidden="true" />}
       </div>
       <h3 className="text-[1.375rem] text-ink">{title}</h3>
       <p className="mt-1.5 max-w-[46ch] font-sans text-[0.9375rem] text-graphite">{description}</p>
       {actionLabel && onAction ? (
-        <Button onClick={onAction} className="mt-5">
+        <Button variant="ghost" onClick={onAction} className="mt-5">
           {actionLabel}
         </Button>
       ) : null}
@@ -41,9 +41,9 @@ export function ErrorState({
   return (
     <div
       role="alert"
-      className="flex flex-col items-center rounded-[var(--radius-md)] border border-error/60 bg-paper px-6 py-8 text-center shadow-[var(--shadow-paper)]"
+      className="sketch-box-alt flex flex-col items-center border-[1.5px] border-error bg-paper px-6 py-8 text-center shadow-[var(--shadow-ink)]"
     >
-      <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full border border-error/40 bg-[#fae8e8] text-error">
+      <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full border-[1.5px] border-error/60 bg-[#f6e4e4] text-error">
         <WifiOff className="h-6 w-6" aria-hidden="true" />
       </div>
       <h3 className="text-[1.375rem] text-ink">{title}</h3>

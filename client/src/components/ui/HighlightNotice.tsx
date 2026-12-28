@@ -4,14 +4,16 @@ import { AlertTriangle, Info } from 'lucide-react';
 export interface HighlightNoticeProps {
   title: string;
   children: ReactNode;
+  /** 'warning' uses highlighter yellow (#FFFFA5); 'info' uses neutral paper surface. */
   variant?: 'warning' | 'info' | undefined;
   className?: string | undefined;
 }
 
 /**
- * Highlighter yellow (#FFFFA5) notice box.
- * Always pairs yellow with a dark border (#333333), navy ink text (#0E2A5C),
- * an icon, and clear words (never color alone).
+ * Notice box with irregular hand-drawn border and ink-blue offset shadow.
+ * - warning: Highlighter yellow (#FFFFA5) + dark border (#333333) + navy ink text (#0E2A5C).
+ * - info: Neutral paper surface (#EAE4D6) + dark border (#333333) + navy ink text (#0E2A5C).
+ * Always includes an icon and explicit wording (never color alone).
  */
 export function HighlightNotice({
   title,
@@ -20,12 +22,15 @@ export function HighlightNotice({
   className = '',
 }: HighlightNoticeProps) {
   const Icon = variant === 'warning' ? AlertTriangle : Info;
+  const surfaceClass =
+    variant === 'warning' ? 'bg-highlighter border-graphite' : 'bg-surface-soft border-graphite/70';
+
   return (
     <div
       role={variant === 'warning' ? 'note' : 'status'}
       className={[
-        'flex items-start gap-3 rounded-[var(--radius-md)] border-[1.5px] border-graphite',
-        'bg-highlighter p-4 text-ink shadow-[var(--shadow-paper)]',
+        'sketch-notice flex items-start gap-3 border-[1.5px] p-4 text-ink shadow-[var(--shadow-ink)]',
+        surfaceClass,
         className,
       ].join(' ')}
     >

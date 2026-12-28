@@ -6,17 +6,15 @@
  * ========================================================================== */
 
 @theme {
-  /* Colors */
+  /* Approved palette from DESIGN.md */
   --color-paper: #f4f1ea;
   --color-ink: #0e2a5c;
   --color-accent: #d12828;
   --color-accent-hover: #b62020; /* ~8% darker for primary button hover */
   --color-graphite: #333333;
   --color-highlighter: #ffffa5;
-  --color-surface-soft: #ebe6da;
+  --color-surface-soft: #eae4d6;
   --color-error: #b31e1e;
-  --color-success: #1b5e3a;
-  --color-success-bg: #e6f2eb;
 
   /* Fonts (self-hosted via @fontsource) */
   --font-display: 'Patrick Hand', cursive, sans-serif;
@@ -28,9 +26,10 @@
   --radius-md: 8px;
   --radius-lg: 16px;
 
-  /* Tinted shadow */
-  --shadow-paper: 0 2px 12px rgba(14, 42, 92, 0.08);
-  --shadow-lift: 0 4px 16px rgba(14, 42, 92, 0.14);
+  /* Ink-blue offset shadows (hand-drawn sketch feel, not blurred SaaS) */
+  --shadow-ink-sm: 2px 2px 0px rgba(14, 42, 92, 0.24);
+  --shadow-ink: 3px 4px 0px rgba(14, 42, 92, 0.2);
+  --shadow-ink-hover: 5px 6px 0px rgba(14, 42, 92, 0.26);
 
   /* z-index contract */
   --z-base: 0;
@@ -54,34 +53,71 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* Subtle notebook ruled-paper background for landing/preview zones */
+/* Notebook ruled-paper background with subtle left margin line */
 .bg-notebook {
   background-color: var(--color-paper);
   background-image: repeating-linear-gradient(
     to bottom,
     transparent,
     transparent 31px,
-    rgba(14, 42, 92, 0.08) 31px,
-    rgba(14, 42, 92, 0.08) 32px
+    rgba(14, 42, 92, 0.085) 31px,
+    rgba(14, 42, 92, 0.085) 32px
   );
 }
 
-/* Tape accent for featured cards (decorative only) */
+/* Organic hand-drawn border radii (irregular sketch strokes) */
+.sketch-box {
+  border-radius: 10px 14px 11px 16px / 14px 9px 15px 10px;
+}
+
+.sketch-box-alt {
+  border-radius: 15px 10px 14px 9px / 10px 15px 9px 13px;
+}
+
+.sketch-btn {
+  border-radius: 185px 18px 175px 18px / 18px 175px 18px 185px;
+}
+
+.sketch-notice {
+  border-radius: 8px 16px 10px 14px / 13px 8px 15px 10px;
+}
+
+/* Gentle hand-placed card tilt (straightens on hover, transform only) */
+.sketch-tilt-left {
+  transform: rotate(-0.8deg);
+  transition:
+    transform 220ms ease-out,
+    box-shadow 220ms ease-out;
+}
+.sketch-tilt-right {
+  transform: rotate(0.7deg);
+  transition:
+    transform 220ms ease-out,
+    box-shadow 220ms ease-out;
+}
+.sketch-tilt-left:hover,
+.sketch-tilt-right:hover {
+  transform: rotate(0deg) translateY(-1px);
+  box-shadow: var(--shadow-ink-hover);
+}
+
+/* Highlighter tape accent (decorative only) */
 .sketch-tape {
   position: relative;
 }
 .sketch-tape::before {
   content: '';
   position: absolute;
-  top: -10px;
-  left: 24px;
-  width: 68px;
-  height: 20px;
-  background-color: rgba(255, 255, 165, 0.85);
-  border: 1px solid rgba(51, 51, 51, 0.45);
-  transform: rotate(-2deg);
-  border-radius: 2px;
+  top: -11px;
+  left: 26px;
+  width: 74px;
+  height: 22px;
+  background-color: rgba(255, 255, 165, 0.88);
+  border: 1px solid rgba(51, 51, 51, 0.55);
+  border-radius: 2px 4px 3px 2px / 3px 2px 4px 3px;
+  transform: rotate(-3deg);
   pointer-events: none;
+  box-shadow: 1px 1px 0px rgba(14, 42, 92, 0.12);
 }
 
 /* Headings & buttons use Patrick Hand (weight 400 only — no faux bold) */
@@ -113,9 +149,9 @@ h3,
 .skeleton-shimmer {
   background: linear-gradient(
     90deg,
-    rgba(14, 42, 92, 0.07) 25%,
-    rgba(14, 42, 92, 0.14) 50%,
-    rgba(14, 42, 92, 0.07) 75%
+    rgba(14, 42, 92, 0.08) 25%,
+    rgba(14, 42, 92, 0.15) 50%,
+    rgba(14, 42, 92, 0.08) 75%
   );
   background-size: 200% 100%;
   animation: bookloop-shimmer 1.5s ease-in-out infinite;
@@ -142,6 +178,12 @@ h3,
   .animate-fade-up,
   .skeleton-shimmer {
     animation: none;
+  }
+  .sketch-tilt-left,
+  .sketch-tilt-right,
+  .sketch-tilt-left:hover,
+  .sketch-tilt-right:hover {
+    transform: none;
   }
   *,
   *::before,
