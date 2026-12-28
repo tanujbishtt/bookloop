@@ -10,6 +10,11 @@ export {
 export { Card, type CardProps } from './Card';
 export { Badge, type BadgeProps, type BadgeTone } from './Badge';
 export { HighlightNotice, type HighlightNoticeProps } from './HighlightNotice';
-export { Skeleton, BookCardSkeleton, type SkeletonProps } from './Skeleton';
+export {
+  Skeleton,
+  BookCardSkeleton,
+  CompactBookCardSkeleton,
+  type SkeletonProps,
+} from './Skeleton';
 export { EmptyState, ErrorState, type EmptyStateProps, type ErrorStateProps } from './States';
 export { Modal, type ModalProps } from './Modal';

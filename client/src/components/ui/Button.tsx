@@ -45,7 +45,9 @@ export function Button({
         'font-display font-normal leading-none whitespace-nowrap',
         'transition-[background-color,box-shadow,transform] duration-200 ease-out',
         'active:translate-x-[1px] active:translate-y-[1px] active:shadow-none',
-        'cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 disabled:active:translate-x-0 disabled:active:translate-y-0',
+        'cursor-pointer',
+        // Disabled buttons always use calm neutral grey (never faded red).
+        'disabled:cursor-not-allowed disabled:bg-surface-soft disabled:text-graphite/75 disabled:border-graphite/40 disabled:shadow-none disabled:hover:bg-surface-soft disabled:hover:shadow-none disabled:active:translate-x-0 disabled:active:translate-y-0',
         'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent',
         variantClasses[variant],
         sizeClasses[size],

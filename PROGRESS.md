@@ -3,7 +3,7 @@
 Read this file at the start of every session. Keep it updated as work finishes.
 
 ## Current Phase
-- **Phase 1: Foundation** (`phase-1-foundation`) — awaiting user approval of `/design-preview` before building the Landing Page.
+- **Phase 1: Foundation** (`phase-1-foundation`) — complete locally; awaiting user review of full-page landing screenshots before pushing PR to `main`.
 
 ## Finished Work
 - **Phase 0: Plan** (approved 2026-12-28)
@@ -19,6 +19,7 @@ Read this file at the start of every session. Keep it updated as work finishes.
   - Built `@bookloop/client`: Tailwind v4 tokens from `DESIGN.md`, self-hosted `@fontsource` fonts (Patrick Hand, Nunito, JetBrains Mono), base UI components (`Button`, `Input`, `Textarea`, `Select`, `Card`, `Badge`, `HighlightNotice`, `Skeleton`, `EmptyState`, `ErrorState`, `Modal`), `/design-preview`, and component tests (4/4 passing).
   - Browser-verified `/design-preview` at `360px`, `768px`, and `1440px` with 0 console errors, 0 failed network requests, single-line buttons, and zero horizontal overflow (fixed 360px badge overflow & header badge hiding caught in verification).
   - Revised `/design-preview` per review feedback: organic hand-drawn borders, ink-blue offset shadows, subtle inline SVG doodles & arrow pointing at the taped card, slight card tilt (forms stay straight and calm), solid red restricted to one main CTA + errors (`Cancel request`, `Clear filters`, `Disabled` are outline), removed green in favor of ink-blue `Available` badge with icon, yellow reserved for warnings/highlights only (privacy notice uses neutral style), removed unapproved `"Reserved: expires today"` copy (replaced with `"Listing locked while reserved"`), added inline SVG cover photo + author + condition + type to the book card, and verified all 8 `.woff2` font files (Patrick Hand, Nunito, JetBrains Mono) returned HTTP 200.
+  - Completed rest of Phase 1: removed duplicate `Type:` line on `FeaturedBookCard`, added `CompactBookCard` + `CompactBookCardSkeleton` for search results, styled disabled buttons neutral grey, moved coffee-ring stains to landing page only, generated `client/public/favicon.svg` and exact `1200×630` `client/public/og-image.png`, built Landing Page (`/` with CSS book stack, asymmetric features, 3 hand-drawn steps, FAQ, honest "Coming soon" modal, real footer with `tanujb522@gmail.com` + GitHub), draft `/privacy` and `/terms` pages (mentioning Brevo, Cloudinary, and Gemini as planned services), updated `README.md`, and verified all checks (`format:check`, `lint`, `typecheck`, 28/28 tests, `build`) + browser checks at `360px`, `768px`, and `1440px`.
 
 ## Key Decisions
 - College students only, single campus at launch. `ALLOWED_EMAIL_DOMAINS` (comma-separated): empty allows any verified email in `development` only; **fails startup** in `production`.

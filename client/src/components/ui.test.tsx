@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { Badge, Button, EmptyState, HighlightNotice, Input, Modal } from './ui';
+import { CompactBookCard, FeaturedBookCard } from './BookCard';
 
 describe('base UI components', () => {
   it('renders ghost button with navy ink text and prevents wrapping', () => {
@@ -8,6 +9,19 @@ describe('base UI components', () => {
     const button = screen.getByRole('button', { name: 'Sell a book' });
     expect(button.className).toContain('text-ink');
     expect(button.className).toContain('whitespace-nowrap');
+  });
+
+  it('uses neutral grey classes for disabled primary buttons', () => {
+    render(
+      <Button variant="primary" disabled>
+        Disabled
+      </Button>,
+    );
+    const button = screen.getByRole('button', { name: 'Disabled' });
+    expect(button).toBeDisabled();
+    expect(button.className).toContain('disabled:bg-surface-soft');
+    expect(button.className).toContain('disabled:text-graphite/75');
+    expect(button.className).not.toContain('disabled:opacity-60');
   });
 
   it('uses ink blue (not green) for available badge', () => {
@@ -59,6 +73,23 @@ describe('base UI components', () => {
     expect(info.className).toContain('bg-surface-soft');
     expect(info.className).not.toContain('bg-highlighter');
     expect(info.className).toContain('text-ink');
+  });
+
+  it('does not repeat Sell or exchange on FeaturedBookCard and renders CompactBookCard', () => {
+    const book = {
+      title: 'Operating System Concepts',
+      author: 'Silberschatz',
+      condition: 'good' as const,
+      typeLabel: 'Sell or exchange' as const,
+      pricePaise: 38000,
+    };
+    const { unmount } = render(<FeaturedBookCard book={book} />);
+    expect(screen.getAllByText('Sell or exchange')).toHaveLength(1);
+    unmount();
+
+    render(<CompactBookCard book={book} />);
+    expect(screen.getByText('Operating System Concepts')).toBeInTheDocument();
+    expect(screen.getByText('₹380')).toBeInTheDocument();
   });
 
   it('closes modal when Escape is pressed', () => {
