@@ -1,9 +1,14 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
+import mongoose from 'mongoose';
+import type { Db } from 'mongodb';
 import { parseEnv } from './config/env.js';
 import { createLogger } from './lib/logger.js';
 import { connectMongo, disconnectMongo, pingMongo } from './db/mongo.js';
+import { createRedisClient, pingRedis } from './db/redis.js';
+import { createEmailQueueDispatcher } from './services/email/queue.js';
+import { createAuth } from './auth/better-auth.js';
 import { createApp } from './app.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -21,12 +26,36 @@ async function start(): Promise<void> {
     process.exit(1);
   }
 
+  // Mongoose bundles its own minor version of mongodb types; cast once at boundary
+  const db = mongoose.connection.db as unknown as Db | undefined;
+  if (!db) {
+    logger.fatal('MongoDB database handle unavailable after connect');
+    process.exit(1);
+  }
+
+  const redis = createRedisClient(env.redisUrl);
+  redis.on('error', (err) => {
+    logger.warn({ err: err.message }, 'Redis client error');
+  });
+
+  const queueRedis = createRedisClient(env.redisUrl, { forBullMQ: true });
+  queueRedis.on('error', (err) => {
+    logger.warn({ err: err.message }, 'Redis BullMQ queue client error');
+  });
+
+  const emailDispatcher = createEmailQueueDispatcher(queueRedis);
+  const auth = createAuth({ db, env, emailDispatcher, logger });
+
   const clientDistPath = path.resolve(__dirname, '../../client/dist');
   const app = createApp({
     env,
     logger,
+    auth,
+    db,
+    redis,
     readinessChecks: {
       checkMongo: () => pingMongo(),
+      checkRedis: () => pingRedis(redis),
     },
     ...(env.isProduction ? { clientDistPath } : {}),
   });
@@ -46,6 +75,9 @@ async function start(): Promise<void> {
   const shutdown = (signal: string) => {
     logger.info({ signal }, 'Shutting down gracefully');
     server.close(async () => {
+      await emailDispatcher.close();
+      redis.disconnect();
+      queueRedis.disconnect();
       await disconnectMongo();
       logger.info('Shutdown complete');
       process.exit(0);
