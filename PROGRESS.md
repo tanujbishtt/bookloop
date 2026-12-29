@@ -3,7 +3,8 @@
 Read this file at the start of every session. Keep it updated as work finishes.
 
 ## Current Phase
-- **Phase 1: Foundation** (`phase-1-foundation`) — complete locally; awaiting user review of full-page landing screenshots before pushing PR to `main`.
+- **Phase 1: Foundation** — merged into `main` via [PR #1](https://github.com/tanujbishtt/bookloop/pull/1) (`9602081`).
+- **Next:** **Phase 2: Auth & Email** (`phase-2-auth-email`) — awaiting go-ahead and local `.env` setup.
 
 ## Finished Work
 - **Phase 0: Plan** (approved 2026-12-28)
