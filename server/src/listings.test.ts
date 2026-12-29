@@ -8,9 +8,11 @@ import { createLogger } from './lib/logger.js';
 import { createAuth } from './auth/better-auth.js';
 import { createApp } from './app.js';
 import { ListingModel } from './models/listing.js';
+import { UploadModel } from './models/upload.js';
 import { createListingSearchRepository } from './services/search/listing-search.js';
 import { ListingCache } from './services/cache/listing-cache.js';
 import type { ImageStorageProvider } from './services/uploads/cloudinary.js';
+import { runUploadCleanup } from './services/uploads/cleanup.js';
 
 let mongod: MongoMemoryServer;
 let db: Db;
@@ -246,7 +248,7 @@ describe('Listings, upload ownership, visibility gating, and reserved lock', () 
         .status,
     ).toBe(403);
 
-    // 9. Reserved lock blocks price/type edits & direct owner delete (409)
+    // 9. Reserved lock blocks price/type edits & direct owner delete (409), allows safe description fix
     await ListingModel.updateOne({ _id: listingId }, { $set: { status: 'reserved' } });
     const lockPrice = await agentA
       .patch(`/api/v1/listings/${listingId}`)
@@ -261,10 +263,24 @@ describe('Listings, upload ownership, visibility gating, and reserved lock', () 
       .send({ type: 'sell' });
     expect(lockType.status).toBe(409);
 
+    const safeDescEdit = await agentA
+      .patch(`/api/v1/listings/${listingId}`)
+      .set('Origin', 'http://localhost:5173')
+      .send({ description: 'Updated typo in condition description text.' });
+    expect(safeDescEdit.status).toBe(200);
+
     const lockDelete = await agentA
       .delete(`/api/v1/listings/${listingId}`)
       .set('Origin', 'http://localhost:5173');
     expect(lockDelete.status).toBe(409);
+
+    // 10. DELETE /uploads/:id rejects attached uploads (409 UPLOAD_ATTACHED)
+    const delAttachedUpload = await agentA
+      .delete(`/api/v1/uploads/${uploadId}`)
+      .set('Origin', 'http://localhost:5173');
+    expect(delAttachedUpload.status).toBe(409);
+    expect(delAttachedUpload.body.error.code).toBe('UPLOAD_ATTACHED');
+    expect(deletedAssets).toHaveLength(0);
 
     // Release back to available -> owner delete succeeds
     await ListingModel.updateOne({ _id: listingId }, { $set: { status: 'available' } });
@@ -272,5 +288,100 @@ describe('Listings, upload ownership, visibility gating, and reserved lock', () 
       (await agentA.delete(`/api/v1/listings/${listingId}`).set('Origin', 'http://localhost:5173'))
         .status,
     ).toBe(200);
+
+    // 11. Failed POST releases idempotency claim so a retry with the SAME key succeeds
+    const failRetryKey = 'idem-retry-after-fail';
+    const failedCreate = await agentA
+      .post('/api/v1/listings')
+      .set('Origin', 'http://localhost:5173')
+      .set('Idempotency-Key', failRetryKey)
+      .send({ ...body, uploadIds: ['000000000000000000000001'] });
+    expect(failedCreate.status).toBe(400);
+
+    const retryOk = await agentA
+      .post('/api/v1/listings')
+      .set('Origin', 'http://localhost:5173')
+      .set('Idempotency-Key', failRetryKey)
+      .send({ ...body, title: 'Recovered Retry Book', uploadIds: [] });
+    expect(retryOk.status).toBe(201);
+
+    // 12. Concurrent idempotency requests create EXACTLY ONE listing
+    const countBeforeIdem = await ListingModel.countDocuments({});
+    const [idemR1, idemR2] = await Promise.all([
+      agentA
+        .post('/api/v1/listings')
+        .set('Origin', 'http://localhost:5173')
+        .set('Idempotency-Key', 'idem-concurrent-key')
+        .send({ ...body, title: 'Concurrent Idem Book', uploadIds: [] }),
+      agentA
+        .post('/api/v1/listings')
+        .set('Origin', 'http://localhost:5173')
+        .set('Idempotency-Key', 'idem-concurrent-key')
+        .send({ ...body, title: 'Concurrent Idem Book', uploadIds: [] }),
+    ]);
+    const idemStatuses = [idemR1.status, idemR2.status].sort((a, b) => a - b);
+    expect(idemStatuses[0]).toBe(201);
+    expect([201, 409]).toContain(idemStatuses[1]);
+    expect(await ListingModel.countDocuments({})).toBe(countBeforeIdem + 1);
+
+    // 13. Concurrent upload attach: two listings racing for the SAME uploadId -> only ONE wins
+    const sharedSign = await agentA
+      .post('/api/v1/uploads/sign')
+      .set('Origin', 'http://localhost:5173')
+      .send({ purpose: 'listing', mimeType: 'image/webp', bytes: 80_000 });
+    const sharedUploadId: string = sharedSign.body.data.uploadId;
+    await agentA
+      .post('/api/v1/uploads/confirm')
+      .set('Origin', 'http://localhost:5173')
+      .send({ uploadId: sharedUploadId });
+
+    const countBeforeRace = await ListingModel.countDocuments({});
+    const [race1, race2] = await Promise.all([
+      agentA
+        .post('/api/v1/listings')
+        .set('Origin', 'http://localhost:5173')
+        .set('Idempotency-Key', 'race-key-1')
+        .send({ ...body, title: 'Race Listing 1', uploadIds: [sharedUploadId] }),
+      agentA
+        .post('/api/v1/listings')
+        .set('Origin', 'http://localhost:5173')
+        .set('Idempotency-Key', 'race-key-2')
+        .send({ ...body, title: 'Race Listing 2', uploadIds: [sharedUploadId] }),
+    ]);
+    const raceStatuses = [race1.status, race2.status].sort((a, b) => a - b);
+    expect(raceStatuses).toEqual([201, 409]);
+    expect(await ListingModel.countDocuments({})).toBe(countBeforeRace + 1);
+
+    // 14. Cleanup sweep purges expired pending & unpurged deleted uploads (e.g. account deletion)
+    const expiredPending = await UploadModel.create({
+      ownerId: 'cleanup-user',
+      publicId: 'bookloop/listing/cleanup-user/expired-1',
+      url: null,
+      mimeType: 'image/jpeg',
+      bytes: 1000,
+      purpose: 'listing',
+      status: 'pending',
+      expiresAt: new Date(Date.now() - 60_000),
+      purgedAt: null,
+    });
+    const unpurgedDeleted = await UploadModel.create({
+      ownerId: 'cleanup-user',
+      publicId: 'bookloop/listing/cleanup-user/deleted-1',
+      url: null,
+      mimeType: 'image/jpeg',
+      bytes: 1000,
+      purpose: 'listing',
+      status: 'deleted',
+      expiresAt: null,
+      purgedAt: null,
+    });
+
+    deletedAssets.length = 0;
+    const summary = await runUploadCleanup(mockStorage, createLogger('silent'));
+    expect(summary.purged).toBe(2);
+    expect(deletedAssets).toContain(expiredPending.publicId);
+    expect(deletedAssets).toContain(unpurgedDeleted.publicId);
+    expect((await UploadModel.findById(expiredPending._id))?.purgedAt).toBeTruthy();
+    expect((await UploadModel.findById(unpurgedDeleted._id))?.purgedAt).toBeTruthy();
   });
 });

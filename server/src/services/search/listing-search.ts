@@ -3,8 +3,10 @@ import type { ListingSearchQuery } from '@bookloop/shared';
 import { ListingModel, type ListingDoc } from '../../models/listing.js';
 import { decodeCursor, encodeCursor } from '../../lib/cursor.js';
 
+export type SearchListingDoc = ListingDoc & { searchScore?: number };
+
 export interface SearchPageResult {
-  items: ListingDoc[];
+  items: SearchListingDoc[];
   nextCursor: string | null;
   hasMore: boolean;
 }
@@ -17,9 +19,13 @@ function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+function isRelevanceSort(query: ListingSearchQuery): boolean {
+  return query.sort === 'relevance' && Boolean(query.q && query.q.trim().length > 0);
+}
+
 /**
  * Pure Atlas Search aggregation pipeline builder (unit-tested in CI without Atlas).
- * Expects Atlas Search index named "listings_search" (see docs/PLAN.md).
+ * Expects Atlas Search index named "listings_search" (docs/atlas-search/listings_search.json).
  */
 export function buildAtlasSearchPipeline(
   query: ListingSearchQuery,
@@ -73,6 +79,8 @@ export function buildAtlasSearchPipeline(
     });
   }
 
+  const useRelevance = isRelevanceSort(query);
+
   const stages: PipelineStage[] = [
     {
       $search: {
@@ -88,60 +96,88 @@ export function buildAtlasSearchPipeline(
     },
   ];
 
-  if (query.sort === 'price_asc') {
-    stages.push({ $sort: { askingPricePaise: 1, _id: 1 } });
-  } else if (query.sort === 'price_desc') {
-    stages.push({ $sort: { askingPricePaise: -1, _id: -1 } });
-  } else if (query.sort === 'relevance' && query.q) {
+  if (useRelevance) {
+    // Emit numeric searchScore before matching/sorting so cursor & sort use the exact same field.
     stages.push({
       $addFields: { searchScore: { $meta: 'searchScore' } },
     } as PipelineStage);
-    stages.push({ $sort: { searchScore: -1, _id: -1 } } as PipelineStage);
-  } else {
-    stages.push({ $sort: { createdAt: -1, _id: -1 } });
-  }
-
-  if (query.cursor) {
-    const decoded = decodeCursor(query.cursor);
-    const cursorId = new Types.ObjectId(decoded.id);
-    if (query.sort === 'price_asc' && typeof decoded.v === 'number') {
-      stages.push({
-        $match: {
-          $or: [
-            { askingPricePaise: { $gt: decoded.v } },
-            { askingPricePaise: decoded.v, _id: { $gt: cursorId } },
-          ],
-        },
-      });
-    } else if (query.sort === 'price_desc' && typeof decoded.v === 'number') {
-      stages.push({
-        $match: {
-          $or: [
-            { askingPricePaise: { $lt: decoded.v } },
-            { askingPricePaise: decoded.v, _id: { $lt: cursorId } },
-          ],
-        },
-      });
-    } else if (typeof decoded.v === 'string') {
-      const cursorDate = new Date(decoded.v);
-      stages.push({
-        $match: {
-          $or: [
-            { createdAt: { $lt: cursorDate } },
-            { createdAt: cursorDate, _id: { $lt: cursorId } },
-          ],
-        },
-      });
+    if (query.cursor) {
+      const decoded = decodeCursor(query.cursor);
+      if (typeof decoded.v === 'number') {
+        const cursorId = new Types.ObjectId(decoded.id);
+        stages.push({
+          $match: {
+            $or: [
+              { searchScore: { $lt: decoded.v } },
+              { searchScore: decoded.v, _id: { $lt: cursorId } },
+            ],
+          },
+        });
+      }
     }
+    stages.push({ $sort: { searchScore: -1, _id: -1 } } as PipelineStage);
+  } else if (query.sort === 'price_asc') {
+    if (query.cursor) {
+      const decoded = decodeCursor(query.cursor);
+      if (typeof decoded.v === 'number') {
+        const cursorId = new Types.ObjectId(decoded.id);
+        stages.push({
+          $match: {
+            $or: [
+              { askingPricePaise: { $gt: decoded.v } },
+              { askingPricePaise: decoded.v, _id: { $gt: cursorId } },
+            ],
+          },
+        });
+      }
+    }
+    stages.push({ $sort: { askingPricePaise: 1, _id: 1 } });
+  } else if (query.sort === 'price_desc') {
+    if (query.cursor) {
+      const decoded = decodeCursor(query.cursor);
+      if (typeof decoded.v === 'number') {
+        const cursorId = new Types.ObjectId(decoded.id);
+        stages.push({
+          $match: {
+            $or: [
+              { askingPricePaise: { $lt: decoded.v } },
+              { askingPricePaise: decoded.v, _id: { $lt: cursorId } },
+            ],
+          },
+        });
+      }
+    }
+    stages.push({ $sort: { askingPricePaise: -1, _id: -1 } });
+  } else {
+    if (query.cursor) {
+      const decoded = decodeCursor(query.cursor);
+      if (typeof decoded.v === 'string') {
+        const cursorDate = new Date(decoded.v);
+        const cursorId = new Types.ObjectId(decoded.id);
+        stages.push({
+          $match: {
+            $or: [
+              { createdAt: { $lt: cursorDate } },
+              { createdAt: cursorDate, _id: { $lt: cursorId } },
+            ],
+          },
+        });
+      }
+    }
+    stages.push({ $sort: { createdAt: -1, _id: -1 } });
   }
 
   stages.push({ $limit: query.limit + 1 });
   return stages;
 }
 
-function buildNextCursor(doc: ListingDoc, sort: ListingSearchQuery['sort']): string {
+export function buildListingNextCursor(doc: SearchListingDoc, query: ListingSearchQuery): string {
   const id = String(doc._id);
-  if (sort === 'price_asc' || sort === 'price_desc') {
+  if (isRelevanceSort(query)) {
+    const score = typeof doc.searchScore === 'number' ? doc.searchScore : 0;
+    return encodeCursor({ id, v: score });
+  }
+  if (query.sort === 'price_asc' || query.sort === 'price_desc') {
     return encodeCursor({ id, v: doc.askingPricePaise });
   }
   return encodeCursor({ id, v: doc.createdAt.toISOString() });
@@ -150,14 +186,14 @@ function buildNextCursor(doc: ListingDoc, sort: ListingSearchQuery['sort']): str
 export class AtlasListingSearch implements ListingSearchRepository {
   public async search(query: ListingSearchQuery): Promise<SearchPageResult> {
     const pipeline = buildAtlasSearchPipeline(query);
-    const docs = (await ListingModel.aggregate(pipeline)) as ListingDoc[];
+    const docs = (await ListingModel.aggregate(pipeline)) as SearchListingDoc[];
     const hasMore = docs.length > query.limit;
     const items = hasMore ? docs.slice(0, query.limit) : docs;
     const last = items[items.length - 1];
     return {
       items,
       hasMore,
-      nextCursor: hasMore && last ? buildNextCursor(last, query.sort) : null,
+      nextCursor: hasMore && last ? buildListingNextCursor(last, query) : null,
     };
   }
 }
@@ -197,18 +233,22 @@ export class RegexFallbackListingSearch implements ListingSearchRepository {
       ];
     }
 
+    // Fallback has no relevance score engine, so relevance falls back deterministically to createdAt desc.
+    const effectiveSort = query.sort === 'relevance' ? 'newest' : query.sort;
+    const effectiveQuery: ListingSearchQuery = { ...query, sort: effectiveSort };
+
     if (query.cursor) {
       const decoded = decodeCursor(query.cursor);
       const cursorId = new Types.ObjectId(decoded.id);
       const cursorClause =
-        query.sort === 'price_asc' && typeof decoded.v === 'number'
+        effectiveSort === 'price_asc' && typeof decoded.v === 'number'
           ? {
               $or: [
                 { askingPricePaise: { $gt: decoded.v } },
                 { askingPricePaise: decoded.v, _id: { $gt: cursorId } },
               ],
             }
-          : query.sort === 'price_desc' && typeof decoded.v === 'number'
+          : effectiveSort === 'price_desc' && typeof decoded.v === 'number'
             ? {
                 $or: [
                   { askingPricePaise: { $lt: decoded.v } },
@@ -230,9 +270,9 @@ export class RegexFallbackListingSearch implements ListingSearchRepository {
     }
 
     const sortObj: Record<string, 1 | -1> =
-      query.sort === 'price_asc'
+      effectiveSort === 'price_asc'
         ? { askingPricePaise: 1, _id: 1 }
-        : query.sort === 'price_desc'
+        : effectiveSort === 'price_desc'
           ? { askingPricePaise: -1, _id: -1 }
           : { createdAt: -1, _id: -1 };
 
@@ -248,7 +288,7 @@ export class RegexFallbackListingSearch implements ListingSearchRepository {
     return {
       items,
       hasMore,
-      nextCursor: hasMore && last ? buildNextCursor(last, query.sort) : null,
+      nextCursor: hasMore && last ? buildListingNextCursor(last, effectiveQuery) : null,
     };
   }
 }

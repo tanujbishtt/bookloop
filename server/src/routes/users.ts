@@ -229,7 +229,7 @@ export function createUsersRouter(options: UsersRouterOptions): Router {
         .collection('uploads')
         .updateMany(
           { ownerId: user.id, status: 'pending' },
-          { $set: { status: 'deleted', expiresAt: now } },
+          { $set: { status: 'deleted', expiresAt: null, purgedAt: null } },
         );
 
       res.clearCookie('bookloop.session_token', { path: '/' });

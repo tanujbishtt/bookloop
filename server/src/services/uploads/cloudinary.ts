@@ -7,7 +7,7 @@ import {
   type UploadPurpose,
   type UploadSignResponseDTO,
 } from '@bookloop/shared';
-import { CircuitBreaker } from '../../lib/circuit-breaker.js';
+import { CircuitBreaker, type CircuitState } from '../../lib/circuit-breaker.js';
 import { AppError } from '../../lib/errors.js';
 
 export interface VerifiedAssetInfo {
@@ -39,21 +39,53 @@ function formatToMime(format: string): AllowedImageMimeType | null {
   return null;
 }
 
+function getCloudinaryHttpCode(err: unknown): number | undefined {
+  if (!err || typeof err !== 'object') return undefined;
+  const direct = (err as { http_code?: unknown }).http_code;
+  if (typeof direct === 'number') return direct;
+  const nested = (err as { error?: { http_code?: unknown } }).error?.http_code;
+  if (typeof nested === 'number') return nested;
+  return undefined;
+}
+
+/**
+ * Only provider faults (5xx, timeouts, network errors) should trip the Cloudinary breaker.
+ * Caller/user errors (4xx: invalid type, too large, asset not found) never count as outages.
+ */
+export function isCloudinaryProviderFailure(err: unknown): boolean {
+  if (err instanceof AppError && err.statusCode >= 400 && err.statusCode < 500) {
+    return false;
+  }
+  const code = getCloudinaryHttpCode(err);
+  if (code !== undefined && code >= 400 && code < 500) {
+    return false;
+  }
+  return true;
+}
+
 export class CloudinaryStorageProvider implements ImageStorageProvider {
   private readonly cloudName: string;
   private readonly apiKey: string;
   private readonly apiSecret: string;
   private readonly breaker: CircuitBreaker;
 
-  constructor(options: { cloudName: string; apiKey: string; apiSecret: string }) {
+  constructor(options: {
+    cloudName: string;
+    apiKey: string;
+    apiSecret: string;
+    failureThreshold?: number;
+    resetTimeoutMs?: number;
+    timeoutMs?: number;
+  }) {
     this.cloudName = options.cloudName;
     this.apiKey = options.apiKey;
     this.apiSecret = options.apiSecret;
     this.breaker = new CircuitBreaker({
       name: 'cloudinary',
-      failureThreshold: 5,
-      resetTimeoutMs: 30_000,
-      timeoutMs: 8_000,
+      failureThreshold: options.failureThreshold ?? 5,
+      resetTimeoutMs: options.resetTimeoutMs ?? 30_000,
+      timeoutMs: options.timeoutMs ?? 8_000,
+      shouldCountFailure: isCloudinaryProviderFailure,
     });
 
     if (this.isConfigured()) {
@@ -64,6 +96,10 @@ export class CloudinaryStorageProvider implements ImageStorageProvider {
         secure: true,
       });
     }
+  }
+
+  public getBreakerState(): CircuitState {
+    return this.breaker.getState();
   }
 
   public isConfigured(): boolean {
@@ -124,15 +160,24 @@ export class CloudinaryStorageProvider implements ImageStorageProvider {
     }
 
     return this.breaker.execute(async () => {
-      const resource = (await cloudinary.api.resource(publicId, {
-        resource_type: 'image',
-      })) as {
+      let resource: {
         public_id: string;
         format: string;
         bytes: number;
         width: number;
         height: number;
       };
+
+      try {
+        resource = (await cloudinary.api.resource(publicId, {
+          resource_type: 'image',
+        })) as typeof resource;
+      } catch (err) {
+        if (getCloudinaryHttpCode(err) === 404) {
+          throw new AppError(404, 'ASSET_NOT_FOUND', 'Uploaded image was not found in storage');
+        }
+        throw err;
+      }
 
       const mimeType = formatToMime(resource.format);
       if (!mimeType || !ALLOWED_IMAGE_MIME_TYPES.includes(mimeType)) {
@@ -159,7 +204,14 @@ export class CloudinaryStorageProvider implements ImageStorageProvider {
   public async deleteAsset(publicId: string): Promise<void> {
     if (!this.isConfigured()) return;
     await this.breaker.execute(async () => {
-      await cloudinary.uploader.destroy(publicId, { resource_type: 'image' });
+      try {
+        await cloudinary.uploader.destroy(publicId, { resource_type: 'image' });
+      } catch (err) {
+        if (getCloudinaryHttpCode(err) === 404) {
+          return;
+        }
+        throw err;
+      }
     });
   }
 }

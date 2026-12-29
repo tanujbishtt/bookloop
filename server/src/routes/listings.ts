@@ -35,14 +35,57 @@ export interface ListingsRouterOptions {
 }
 
 const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
+const PENDING_TTL_MS = 24 * 60 * 60 * 1000;
 
-async function resolveVerifiedPhotos(
+function isDuplicateKeyError(err: unknown): boolean {
+  return (
+    err !== null &&
+    typeof err === 'object' &&
+    'code' in err &&
+    (err as { code?: unknown }).code === 11000
+  );
+}
+
+/**
+ * Releases uploads claimed by this request if a later claim or listing write fails.
+ * Only rolls back uploads that were newly transitioned from pending -> attached.
+ */
+async function releaseClaimedUploads(
+  ownerId: string,
+  listingId: string,
+  uploadIds: readonly string[],
+): Promise<void> {
+  if (uploadIds.length === 0) return;
+  await UploadModel.updateMany(
+    {
+      _id: { $in: uploadIds.map((id) => new Types.ObjectId(id)) },
+      ownerId,
+      listingId,
+      status: 'attached',
+    },
+    {
+      $set: {
+        status: 'pending',
+        listingId: null,
+        expiresAt: new Date(Date.now() + PENDING_TTL_MS),
+      },
+    },
+  );
+}
+
+/**
+ * Atomically claims uploadIds for a listing so two parallel requests can NEVER attach the same upload.
+ */
+async function claimVerifiedPhotos(
   ownerId: string,
   uploadIds: readonly string[],
   title: string,
+  targetListingId: string,
   existingListingId?: string,
-): Promise<ListingPhotoSubdoc[]> {
-  if (uploadIds.length === 0) return [];
+): Promise<{ photos: ListingPhotoSubdoc[]; newlyClaimedIds: string[] }> {
+  if (uploadIds.length === 0) {
+    return { photos: [], newlyClaimedIds: [] };
+  }
 
   const uniqueIds = [...new Set(uploadIds)];
   if (uniqueIds.length !== uploadIds.length) {
@@ -55,52 +98,103 @@ async function resolveVerifiedPhotos(
     }
   }
 
-  const uploads = await UploadModel.find({
-    _id: { $in: uniqueIds.map((id) => new Types.ObjectId(id)) },
-    status: { $ne: 'deleted' },
-  });
+  const claimedDocs = [];
+  const newlyClaimedIds: string[] = [];
 
-  if (uploads.length !== uniqueIds.length) {
-    throw new AppError(400, 'UPLOAD_NOT_FOUND', 'One or more attached photos were not found');
-  }
-
-  const byId = new Map(uploads.map((u) => [String(u._id), u]));
-
-  return uniqueIds.map((id, index) => {
-    const doc = byId.get(id)!;
-    if (doc.ownerId !== ownerId) {
-      throw new AppError(403, 'FORBIDDEN', 'You can only attach photos you uploaded');
-    }
-    if (doc.purpose !== 'listing') {
-      throw new AppError(400, 'INVALID_UPLOAD_PURPOSE', 'Upload cannot be used as a listing photo');
-    }
-    if (!doc.url) {
-      throw new AppError(
-        400,
-        'UPLOAD_NOT_CONFIRMED',
-        'Confirm photo uploads before saving listing',
+  try {
+    for (const id of uniqueIds) {
+      // First try claiming an unattached pending upload owned by this user
+      const claimedPending = await UploadModel.findOneAndUpdate(
+        {
+          _id: new Types.ObjectId(id),
+          ownerId,
+          purpose: 'listing',
+          status: 'pending',
+          url: { $ne: null },
+        },
+        {
+          $set: {
+            status: 'attached',
+            listingId: targetListingId,
+            expiresAt: null,
+          },
+        },
+        { returnDocument: 'after' },
       );
-    }
-    const attachedToOther =
-      doc.status === 'attached' && doc.listingId && doc.listingId !== existingListingId;
-    if (attachedToOther) {
+
+      if (claimedPending) {
+        claimedDocs.push(claimedPending);
+        newlyClaimedIds.push(id);
+        continue;
+      }
+
+      // If editing an existing listing, allow uploads already attached to that exact listing
+      if (existingListingId) {
+        const alreadyMine = await UploadModel.findOne({
+          _id: new Types.ObjectId(id),
+          ownerId,
+          purpose: 'listing',
+          status: 'attached',
+          listingId: existingListingId,
+          url: { $ne: null },
+        });
+        if (alreadyMine) {
+          claimedDocs.push(alreadyMine);
+          continue;
+        }
+      }
+
+      // Diagnose the exact reason the atomic claim failed
+      const existing = await UploadModel.findById(id, {
+        ownerId: 1,
+        purpose: 1,
+        status: 1,
+        url: 1,
+        listingId: 1,
+      });
+
+      if (!existing || existing.status === 'deleted') {
+        throw new AppError(400, 'UPLOAD_NOT_FOUND', 'One or more attached photos were not found');
+      }
+      if (existing.ownerId !== ownerId) {
+        throw new AppError(403, 'FORBIDDEN', 'You can only attach photos you uploaded');
+      }
+      if (existing.purpose !== 'listing') {
+        throw new AppError(
+          400,
+          'INVALID_UPLOAD_PURPOSE',
+          'Upload cannot be used as a listing photo',
+        );
+      }
+      if (!existing.url) {
+        throw new AppError(
+          400,
+          'UPLOAD_NOT_CONFIRMED',
+          'Confirm photo uploads before saving listing',
+        );
+      }
       throw new AppError(
         409,
         'UPLOAD_ALREADY_USED',
         'Photo is already attached to another listing',
       );
     }
+  } catch (err) {
+    await releaseClaimedUploads(ownerId, targetListingId, newlyClaimedIds);
+    throw err;
+  }
 
-    return {
-      uploadId: id,
-      publicId: doc.publicId,
-      url: doc.url,
-      width: doc.width,
-      height: doc.height,
-      alt: `${title} — photo ${index + 1}`.slice(0, 180),
-      order: index,
-    };
-  });
+  const photos = claimedDocs.map((doc, index) => ({
+    uploadId: String(doc._id),
+    publicId: doc.publicId,
+    url: doc.url!,
+    width: doc.width,
+    height: doc.height,
+    alt: `${title} — photo ${index + 1}`.slice(0, 180),
+    order: index,
+  }));
+
+  return { photos, newlyClaimedIds };
 }
 
 async function hydrateForViewer(
@@ -109,7 +203,6 @@ async function hydrateForViewer(
   viewerId: string | undefined,
 ): Promise<PublicListingDTO[] | AuthListingDTO[]> {
   if (!viewerId) {
-    // STRICT server-side omission of seller profile & meetupArea for logged-out visitors
     return docs.map((doc) => toPublicListingDTO(doc));
   }
 
@@ -130,6 +223,46 @@ async function hydrateForViewer(
       viewerId,
     }),
   );
+}
+
+async function diagnoseListingMutationFailure(
+  id: string,
+  userId: string,
+  action: 'edit' | 'delete',
+): Promise<AppError> {
+  const existing = await ListingModel.findOne(
+    { _id: id, deletedAt: null },
+    { sellerId: 1, status: 1 },
+  );
+  if (!existing) {
+    return new AppError(404, 'LISTING_NOT_FOUND', 'Listing not found');
+  }
+  if (existing.sellerId !== userId) {
+    return new AppError(403, 'FORBIDDEN', `You can only ${action} your own listings`);
+  }
+  if (existing.status === 'reserved') {
+    return new AppError(
+      409,
+      'LISTING_RESERVED',
+      action === 'delete'
+        ? 'Cancel the accepted request before deleting this listing.'
+        : 'Cancel the accepted request before changing price or listing type.',
+    );
+  }
+  if (
+    existing.status === 'sold' ||
+    existing.status === 'exchanged' ||
+    existing.status === 'removed'
+  ) {
+    return new AppError(
+      409,
+      'LISTING_CLOSED',
+      action === 'delete'
+        ? 'Completed listings cannot be deleted to preserve exchange history.'
+        : 'Closed listings cannot be edited',
+    );
+  }
+  return new AppError(409, 'LISTING_CONFLICT', 'Listing could not be updated. Please retry.');
 }
 
 export function createListingsRouter(options: ListingsRouterOptions): Router {
@@ -408,35 +541,74 @@ export function createListingsRouter(options: ListingsRouterOptions): Router {
     },
   );
 
-  // Create listing (auth required, supports Idempotency-Key)
+  // Create listing (atomic Idempotency-Key claim + atomic upload claim with rollback on failure)
   router.post(
     '/',
     (req, res, next) => void requireAuth(req, res, next),
     async (req, res, next) => {
+      const user = req.currentUser!;
+      const idempotencyKey =
+        typeof req.headers['idempotency-key'] === 'string'
+          ? req.headers['idempotency-key'].trim()
+          : '';
+      const routeKey = 'POST:/api/v1/listings';
+      let idempotencyClaimed = false;
+      let newlyClaimedUploadIds: string[] = [];
+      const listingId = new Types.ObjectId();
+
       try {
         const requestId = typeof req.id === 'string' ? req.id : 'unknown';
-        const user = req.currentUser!;
-        const idempotencyKey =
-          typeof req.headers['idempotency-key'] === 'string'
-            ? req.headers['idempotency-key'].trim()
-            : '';
 
+        // 1. Validate request before claiming idempotency so malformed payloads don't stick
+        const parsed = createListingSchema.parse(req.body);
+
+        // 2. Atomically claim idempotency key FIRST before any side effect
         if (idempotencyKey) {
-          const existing = await IdempotencyKeyModel.findOne({
-            key: idempotencyKey,
-            userId: user.id,
-            route: 'POST:/api/v1/listings',
-          });
-          if (existing) {
-            res.status(existing.statusCode).json(existing.responseBody);
+          try {
+            await IdempotencyKeyModel.create({
+              key: idempotencyKey,
+              userId: user.id,
+              route: routeKey,
+              state: 'in_progress',
+              statusCode: null,
+              responseBody: null,
+              expiresAt: new Date(Date.now() + IDEMPOTENCY_TTL_MS),
+            });
+            idempotencyClaimed = true;
+          } catch (err) {
+            if (!isDuplicateKeyError(err)) throw err;
+
+            const existing = await IdempotencyKeyModel.findOne({
+              key: idempotencyKey,
+              userId: user.id,
+              route: routeKey,
+            });
+            if (existing?.state === 'completed' && existing.statusCode && existing.responseBody) {
+              res.status(existing.statusCode).json(existing.responseBody);
+              return;
+            }
+            res.setHeader('Retry-After', '1');
+            next(
+              new AppError(
+                409,
+                'IDEMPOTENCY_IN_PROGRESS',
+                'A request with this Idempotency-Key is already being processed. Please retry shortly.',
+              ),
+            );
             return;
           }
         }
 
-        const parsed = createListingSchema.parse(req.body);
-        const photos = await resolveVerifiedPhotos(user.id, parsed.uploadIds, parsed.title);
+        // 3. Atomically claim uploads for this listing (prevents parallel double-attach)
+        const claimed = await claimVerifiedPhotos(
+          user.id,
+          parsed.uploadIds,
+          parsed.title,
+          String(listingId),
+        );
+        newlyClaimedUploadIds = claimed.newlyClaimedIds;
 
-        const listingId = new Types.ObjectId();
+        // 4. Create listing document
         const doc = await ListingModel.create({
           _id: listingId,
           sellerId: user.id,
@@ -453,21 +625,13 @@ export function createListingsRouter(options: ListingsRouterOptions): Router {
           type: parsed.type,
           exchangePreferences: parsed.exchangePreferences || null,
           meetupArea: parsed.meetupArea || null,
-          photos,
+          photos: claimed.photos,
           status: 'available',
           reservedByRequestId: null,
           aiPriceAssessment: {
-            // Without publicationYear, price formula & LLM check are skipped per docs/PLAN.md
             llmStatus: parsed.publicationYear ? 'pending' : 'skipped',
           },
         });
-
-        if (parsed.uploadIds.length > 0) {
-          await UploadModel.updateMany(
-            { _id: { $in: parsed.uploadIds.map((id) => new Types.ObjectId(id)) } },
-            { $set: { status: 'attached', listingId: String(listingId), expiresAt: null } },
-          );
-        }
 
         await cache.invalidateAll();
 
@@ -478,143 +642,177 @@ export function createListingsRouter(options: ListingsRouterOptions): Router {
           requestId,
         };
 
-        if (idempotencyKey) {
-          await IdempotencyKeyModel.create({
-            key: idempotencyKey,
-            userId: user.id,
-            route: 'POST:/api/v1/listings',
-            statusCode: 201,
-            responseBody: responseBody as unknown as Record<string, unknown>,
-            expiresAt: new Date(Date.now() + IDEMPOTENCY_TTL_MS),
-          }).catch(() => undefined);
+        // 5. Mark idempotency claim completed so future retries replay cleanly
+        if (idempotencyKey && idempotencyClaimed) {
+          await IdempotencyKeyModel.updateOne(
+            { key: idempotencyKey, userId: user.id, route: routeKey },
+            {
+              $set: {
+                state: 'completed',
+                statusCode: 201,
+                responseBody: responseBody as unknown as Record<string, unknown>,
+              },
+            },
+          );
+          idempotencyClaimed = false;
         }
 
         res.status(201).json(responseBody);
       } catch (err) {
+        // Release claimed uploads and delete in-progress idempotency key on any failure
+        if (newlyClaimedUploadIds.length > 0) {
+          await releaseClaimedUploads(user.id, String(listingId), newlyClaimedUploadIds).catch(
+            () => undefined,
+          );
+        }
+        if (idempotencyKey && idempotencyClaimed) {
+          await IdempotencyKeyModel.deleteOne({
+            key: idempotencyKey,
+            userId: user.id,
+            route: routeKey,
+            state: 'in_progress',
+          }).catch(() => undefined);
+        }
         next(err);
       }
     },
   );
 
-  // Edit listing (owner only; blocks price & type edits while reserved)
+  // Edit listing (conditional atomic update enforcing ownership & reserved lock)
   router.patch(
     '/:id',
     (req, res, next) => void requireAuth(req, res, next),
     async (req, res, next) => {
+      const user = req.currentUser!;
+      const id = String(req.params.id ?? '');
+      let newlyClaimedUploadIds: string[] = [];
+
       try {
         const requestId = typeof req.id === 'string' ? req.id : 'unknown';
-        const user = req.currentUser!;
-        const id = String(req.params.id ?? '');
         if (!Types.ObjectId.isValid(id)) {
           next(new AppError(400, 'INVALID_ID', 'Invalid listing identifier'));
           return;
         }
 
-        const doc = await ListingModel.findOne({ _id: id, deletedAt: null });
-        if (!doc) {
+        const parsed = updateListingSchema.parse(req.body);
+
+        // Pre-check ownership & closed state before claiming any new uploads
+        const current = await ListingModel.findOne(
+          { _id: id, deletedAt: null },
+          { sellerId: 1, status: 1, title: 1, photos: 1 },
+        );
+        if (!current) {
           next(new AppError(404, 'LISTING_NOT_FOUND', 'Listing not found'));
           return;
         }
-        if (doc.sellerId !== user.id) {
+        if (current.sellerId !== user.id) {
           next(new AppError(403, 'FORBIDDEN', 'You can only edit your own listings'));
           return;
         }
 
-        const parsed = updateListingSchema.parse(req.body);
+        const touchesPriceOrType =
+          parsed.originalPricePaise !== undefined ||
+          parsed.askingPricePaise !== undefined ||
+          parsed.type !== undefined;
 
-        // Enforce reserved lock from docs/PLAN.md §3
-        if (doc.status === 'reserved') {
-          const touchesPriceOrType =
-            (parsed.originalPricePaise !== undefined &&
-              parsed.originalPricePaise !== doc.originalPricePaise) ||
-            (parsed.askingPricePaise !== undefined &&
-              parsed.askingPricePaise !== doc.askingPricePaise) ||
-            (parsed.type !== undefined && parsed.type !== doc.type);
-          if (touchesPriceOrType) {
-            next(
-              new AppError(
-                409,
-                'LISTING_RESERVED',
-                'Cancel the accepted request before changing price or listing type.',
-              ),
-            );
-            return;
-          }
-        }
-
-        if (doc.status === 'sold' || doc.status === 'exchanged' || doc.status === 'removed') {
-          next(new AppError(409, 'LISTING_CLOSED', 'Closed listings cannot be edited'));
-          return;
-        }
-
-        if (parsed.title !== undefined) doc.title = parsed.title;
-        if (parsed.author !== undefined) doc.author = parsed.author;
-        if (parsed.isbn !== undefined) doc.isbn = parsed.isbn || null;
-        if (parsed.edition !== undefined) doc.edition = parsed.edition || null;
-        if (parsed.subject !== undefined) doc.subject = parsed.subject;
-        if (parsed.description !== undefined) doc.description = parsed.description;
-        if (parsed.condition !== undefined) doc.condition = parsed.condition;
+        const updateSet: Record<string, unknown> = { updatedAt: new Date() };
+        if (parsed.title !== undefined) updateSet.title = parsed.title;
+        if (parsed.author !== undefined) updateSet.author = parsed.author;
+        if (parsed.isbn !== undefined) updateSet.isbn = parsed.isbn || null;
+        if (parsed.edition !== undefined) updateSet.edition = parsed.edition || null;
+        if (parsed.subject !== undefined) updateSet.subject = parsed.subject;
+        if (parsed.description !== undefined) updateSet.description = parsed.description;
+        if (parsed.condition !== undefined) updateSet.condition = parsed.condition;
         if (parsed.publicationYear !== undefined) {
-          doc.publicationYear = parsed.publicationYear;
+          updateSet.publicationYear = parsed.publicationYear;
           if (!parsed.publicationYear) {
-            doc.aiPriceAssessment.llmStatus = 'skipped';
+            updateSet['aiPriceAssessment.llmStatus'] = 'skipped';
           }
         }
         if (parsed.originalPricePaise !== undefined) {
-          doc.originalPricePaise = parsed.originalPricePaise;
+          updateSet.originalPricePaise = parsed.originalPricePaise;
         }
-        if (parsed.askingPricePaise !== undefined) doc.askingPricePaise = parsed.askingPricePaise;
-        if (parsed.type !== undefined) doc.type = parsed.type;
+        if (parsed.askingPricePaise !== undefined) {
+          updateSet.askingPricePaise = parsed.askingPricePaise;
+        }
+        if (parsed.type !== undefined) updateSet.type = parsed.type;
         if (parsed.exchangePreferences !== undefined) {
-          doc.exchangePreferences = parsed.exchangePreferences || null;
+          updateSet.exchangePreferences = parsed.exchangePreferences || null;
         }
-        if (parsed.meetupArea !== undefined) doc.meetupArea = parsed.meetupArea || null;
+        if (parsed.meetupArea !== undefined) updateSet.meetupArea = parsed.meetupArea || null;
 
+        let removedUploadIds: string[] = [];
         if (parsed.uploadIds !== undefined) {
-          const nextPhotos = await resolveVerifiedPhotos(user.id, parsed.uploadIds, doc.title, id);
+          const claimed = await claimVerifiedPhotos(
+            user.id,
+            parsed.uploadIds,
+            parsed.title ?? current.title,
+            id,
+            id,
+          );
+          newlyClaimedUploadIds = claimed.newlyClaimedIds;
           const nextSet = new Set(parsed.uploadIds);
-          const removedUploadIds = doc.photos
+          removedUploadIds = current.photos
             .map((p) => p.uploadId)
             .filter((oldId) => !nextSet.has(oldId));
-
-          doc.photos = nextPhotos;
-
-          if (parsed.uploadIds.length > 0) {
-            await UploadModel.updateMany(
-              { _id: { $in: parsed.uploadIds.map((uid) => new Types.ObjectId(uid)) } },
-              { $set: { status: 'attached', listingId: id, expiresAt: null } },
-            );
-          }
-          if (removedUploadIds.length > 0) {
-            await UploadModel.updateMany(
-              {
-                _id: { $in: removedUploadIds.map((uid) => new Types.ObjectId(uid)) },
-                ownerId: user.id,
-              },
-              {
-                $set: {
-                  status: 'pending',
-                  listingId: null,
-                  expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
-                },
-              },
-            );
-          }
+          updateSet.photos = claimed.photos;
         }
 
-        await doc.save();
+        // Atomic conditional update: status check happens in the MongoDB write itself!
+        const updateFilter: Record<string, unknown> = {
+          _id: id,
+          sellerId: user.id,
+          deletedAt: null,
+          status: touchesPriceOrType ? 'available' : { $in: ['available', 'reserved'] },
+        };
+
+        const updated = await ListingModel.findOneAndUpdate(
+          updateFilter,
+          { $set: updateSet },
+          { returnDocument: 'after' },
+        );
+
+        if (!updated) {
+          if (newlyClaimedUploadIds.length > 0) {
+            await releaseClaimedUploads(user.id, id, newlyClaimedUploadIds);
+            newlyClaimedUploadIds = [];
+          }
+          next(await diagnoseListingMutationFailure(id, user.id, 'edit'));
+          return;
+        }
+
+        if (removedUploadIds.length > 0) {
+          await UploadModel.updateMany(
+            {
+              _id: { $in: removedUploadIds.map((uid) => new Types.ObjectId(uid)) },
+              ownerId: user.id,
+              listingId: id,
+            },
+            {
+              $set: {
+                status: 'pending',
+                listingId: null,
+                expiresAt: new Date(Date.now() + PENDING_TTL_MS),
+              },
+            },
+          );
+        }
+
         await cache.invalidateAll();
 
-        const [dto] = (await hydrateForViewer(db, [doc], user.id)) as AuthListingDTO[];
+        const [dto] = (await hydrateForViewer(db, [updated], user.id)) as AuthListingDTO[];
         const payload: ApiSuccess<AuthListingDTO> = { ok: true, data: dto!, requestId };
         res.status(200).json(payload);
       } catch (err) {
+        if (newlyClaimedUploadIds.length > 0) {
+          await releaseClaimedUploads(user.id, id, newlyClaimedUploadIds).catch(() => undefined);
+        }
         next(err);
       }
     },
   );
 
-  // Soft-delete listing (owner only; blocked with 409 while reserved)
+  // Soft-delete listing (conditional atomic update: only owner's available listing)
   router.delete(
     '/:id',
     (req, res, next) => void requireAuth(req, res, next),
@@ -628,39 +826,27 @@ export function createListingsRouter(options: ListingsRouterOptions): Router {
           return;
         }
 
-        const doc = await ListingModel.findOne({ _id: id, deletedAt: null });
-        if (!doc) {
-          next(new AppError(404, 'LISTING_NOT_FOUND', 'Listing not found'));
-          return;
-        }
-        if (doc.sellerId !== user.id) {
-          next(new AppError(403, 'FORBIDDEN', 'You can only delete your own listings'));
-          return;
-        }
-        if (doc.status === 'reserved') {
-          next(
-            new AppError(
-              409,
-              'LISTING_RESERVED',
-              'Cancel the accepted request before deleting this listing.',
-            ),
-          );
-          return;
-        }
-        if (doc.status === 'sold' || doc.status === 'exchanged') {
-          next(
-            new AppError(
-              409,
-              'LISTING_CLOSED',
-              'Completed listings cannot be deleted to preserve exchange history.',
-            ),
-          );
+        const removed = await ListingModel.findOneAndUpdate(
+          {
+            _id: id,
+            sellerId: user.id,
+            deletedAt: null,
+            status: 'available',
+          },
+          {
+            $set: {
+              status: 'removed',
+              deletedAt: new Date(),
+            },
+          },
+          { returnDocument: 'after' },
+        );
+
+        if (!removed) {
+          next(await diagnoseListingMutationFailure(id, user.id, 'delete'));
           return;
         }
 
-        doc.status = 'removed';
-        doc.deletedAt = new Date();
-        await doc.save();
         await cache.invalidateAll();
 
         const payload: ApiSuccess<{ deleted: true }> = {

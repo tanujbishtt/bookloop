@@ -1,7 +1,18 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { PublicListingDTO } from '@bookloop/shared';
-import { buildAtlasSearchPipeline } from './listing-search.js';
+import { Types } from 'mongoose';
+import {
+  buildAtlasSearchPipeline,
+  buildListingNextCursor,
+  type SearchListingDoc,
+} from './listing-search.js';
+import { decodeCursor } from '../../lib/cursor.js';
 import { injectListingMetaTags } from '../../lib/og-inject.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 describe('buildAtlasSearchPipeline', () => {
   it('builds fuzzy $search stage with filters, price bounds, and sort', () => {
@@ -41,15 +52,58 @@ describe('buildAtlasSearchPipeline', () => {
     expect(stages[stages.length - 1]).toEqual({ $limit: 13 });
   });
 
-  it('uses searchScore sorting when sort=relevance and q is present', () => {
-    const stages = buildAtlasSearchPipeline({
+  it('uses numeric searchScore cursor consistently for relevance page 2', () => {
+    const query = {
       q: '978-0-262-04630-5',
-      sort: 'relevance',
+      sort: 'relevance' as const,
       limit: 10,
+    };
+
+    const lastPage1Doc = {
+      _id: new Types.ObjectId('65f0000000000000000000aa'),
+      searchScore: 4.25,
+      askingPricePaise: 50000,
+      createdAt: new Date('2026-12-01T00:00:00.000Z'),
+    } as unknown as SearchListingDoc;
+
+    // Cursor MUST store numeric searchScore, NOT createdAt ISO string!
+    const cursor = buildListingNextCursor(lastPage1Doc, query);
+    expect(decodeCursor(cursor)).toEqual({
+      id: '65f0000000000000000000aa',
+      v: 4.25,
     });
 
-    expect(JSON.stringify(stages)).toContain('9780262046305');
-    expect(JSON.stringify(stages)).toContain('searchScore');
+    const page2Stages = buildAtlasSearchPipeline({ ...query, cursor });
+    const serialized = JSON.stringify(page2Stages);
+    expect(serialized).toContain('9780262046305');
+    expect(serialized).toContain('searchScore');
+    expect(serialized).toContain('"$lt":4.25');
+    expect(serialized).toContain('"searchScore":4.25');
+    expect(serialized).toContain('{"$sort":{"searchScore":-1,"_id":-1}}');
+    // Confirm createdAt is NOT used as the relevance page 2 boundary
+    expect(serialized).not.toContain('2026-12-01T00:00:00.000Z');
+  });
+
+  it('ships docs/atlas-search/listings_search.json matching all queried fields', () => {
+    const indexPath = path.resolve(__dirname, '../../../../docs/atlas-search/listings_search.json');
+    const json = JSON.parse(fs.readFileSync(indexPath, 'utf8')) as {
+      mappings: { dynamic: boolean; fields: Record<string, unknown> };
+    };
+    expect(json.mappings.dynamic).toBe(false);
+    for (const field of [
+      'title',
+      'author',
+      'subject',
+      'isbn',
+      'description',
+      'status',
+      'type',
+      'condition',
+      'askingPricePaise',
+      'createdAt',
+    ]) {
+      expect(json.mappings.fields[field]).toBeDefined();
+    }
   });
 });
 

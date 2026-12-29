@@ -20,6 +20,8 @@ export interface UploadDoc extends Document {
   status: UploadStatus;
   listingId: string | null;
   expiresAt: Date | null;
+  /** Set once the backing asset has been destroyed in Cloudinary (or confirmed absent). */
+  purgedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -37,11 +39,13 @@ const uploadSchema = new Schema<UploadDoc>(
     status: { type: String, enum: UPLOAD_STATUSES, required: true, default: 'pending' },
     listingId: { type: String, default: null },
     expiresAt: { type: Date, default: null },
+    purgedAt: { type: Date, default: null },
   },
   { timestamps: true, collection: 'uploads' },
 );
 
 uploadSchema.index({ ownerId: 1, purpose: 1, status: 1 });
 uploadSchema.index({ status: 1, expiresAt: 1 });
+uploadSchema.index({ status: 1, purgedAt: 1 });
 
 export const UploadModel: Model<UploadDoc> = model<UploadDoc>('Upload', uploadSchema);

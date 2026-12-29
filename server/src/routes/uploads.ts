@@ -8,7 +8,6 @@ import {
   type UploadSignResponseDTO,
 } from '@bookloop/shared';
 import { UploadModel } from '../models/upload.js';
-import { ListingModel } from '../models/listing.js';
 import type { ImageStorageProvider } from '../services/uploads/cloudinary.js';
 import { AppError } from '../lib/errors.js';
 
@@ -64,6 +63,7 @@ export function createUploadsRouter(options: UploadsRouterOptions): Router {
         status: 'pending',
         listingId: null,
         expiresAt: new Date(Date.now() + PENDING_TTL_MS),
+        purgedAt: null,
       });
 
       const payload: ApiSuccess<UploadSignResponseDTO> = {
@@ -133,6 +133,8 @@ export function createUploadsRouter(options: UploadsRouterOptions): Router {
     }
   });
 
+  // Only unattached (pending) uploads may be deleted directly.
+  // Attached photos must be removed through listing edit so no listing keeps a broken URL.
   router.delete('/:uploadId', async (req, res, next) => {
     try {
       const requestId = typeof req.id === 'string' ? req.id : 'unknown';
@@ -148,34 +150,59 @@ export function createUploadsRouter(options: UploadsRouterOptions): Router {
         return;
       }
 
-      const uploadDoc = await UploadModel.findById(uploadId);
-      if (!uploadDoc || uploadDoc.status === 'deleted') {
-        next(new AppError(404, 'UPLOAD_NOT_FOUND', 'Upload not found'));
-        return;
-      }
-      if (uploadDoc.ownerId !== user.id) {
-        next(new AppError(403, 'FORBIDDEN', 'You do not own this upload'));
-        return;
-      }
+      // Atomic conditional transition: only owner's unattached pending upload can be deleted
+      const claimed = await UploadModel.findOneAndUpdate(
+        {
+          _id: uploadId,
+          ownerId: user.id,
+          status: 'pending',
+          listingId: null,
+        },
+        {
+          $set: {
+            status: 'deleted',
+            expiresAt: null,
+            purgedAt: null,
+          },
+        },
+        { returnDocument: 'after' },
+      );
 
-      if (uploadDoc.listingId) {
-        const listing = await ListingModel.findById(uploadDoc.listingId, { status: 1 });
-        if (listing?.status === 'reserved') {
+      if (!claimed) {
+        const existing = await UploadModel.findById(uploadId, {
+          ownerId: 1,
+          status: 1,
+          listingId: 1,
+        });
+        if (!existing || existing.status === 'deleted') {
+          next(new AppError(404, 'UPLOAD_NOT_FOUND', 'Upload not found'));
+          return;
+        }
+        if (existing.ownerId !== user.id) {
+          next(new AppError(403, 'FORBIDDEN', 'You do not own this upload'));
+          return;
+        }
+        if (existing.status === 'attached' || existing.listingId !== null) {
           next(
             new AppError(
               409,
-              'LISTING_RESERVED',
-              'Cannot remove photos from a listing while a request is accepted',
+              'UPLOAD_ATTACHED',
+              'Cannot delete a photo attached to a listing. Remove it by editing the listing instead.',
             ),
           );
           return;
         }
+        next(new AppError(409, 'UPLOAD_CONFLICT', 'Upload cannot be deleted right now'));
+        return;
       }
 
-      await storage.deleteAsset(uploadDoc.publicId);
-      uploadDoc.status = 'deleted';
-      uploadDoc.expiresAt = null;
-      await uploadDoc.save();
+      // Best-effort inline destroy; if it fails, purgedAt remains null and the BullMQ cleanup worker retries.
+      try {
+        await storage.deleteAsset(claimed.publicId);
+        await UploadModel.updateOne({ _id: claimed._id }, { $set: { purgedAt: new Date() } });
+      } catch {
+        // Leave purgedAt: null so background cleanup retries destroy
+      }
 
       const payload: ApiSuccess<{ deleted: true }> = {
         ok: true,

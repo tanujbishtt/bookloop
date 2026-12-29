@@ -1,0 +1,46 @@
+{
+  "mappings": {
+    "dynamic": false,
+    "fields": {
+      "title": {
+        "type": "string",
+        "analyzer": "lucene.standard"
+      },
+      "author": {
+        "type": "string",
+        "analyzer": "lucene.standard"
+      },
+      "subject": [
+        {
+          "type": "string",
+          "analyzer": "lucene.standard"
+        },
+        {
+          "type": "token"
+        }
+      ],
+      "isbn": {
+        "type": "token"
+      },
+      "description": {
+        "type": "string",
+        "analyzer": "lucene.standard"
+      },
+      "status": {
+        "type": "token"
+      },
+      "type": {
+        "type": "token"
+      },
+      "condition": {
+        "type": "token"
+      },
+      "askingPricePaise": {
+        "type": "number"
+      },
+      "createdAt": {
+        "type": "date"
+      }
+    }
+  }
+}
