@@ -33,9 +33,10 @@ College students often pay high prices for new textbooks every semester, while b
 
 ```bash
 npm install
-cp .env.example .env   # Set MONGODB_URI and ALLOWED_EMAIL_DOMAINS locally
+cp .env.example .env   # Set MONGODB_URI, REDIS_URL, BETTER_AUTH_SECRET, BREVO_API_KEY, EMAIL_FROM
 npm run dev:client     # Starts Vite client on http://localhost:5173
 npm run dev:server     # Starts Express API on http://localhost:4000
+npm run worker -w @bookloop/server  # Starts BullMQ email worker
 ```
 
 Verification commands:
@@ -50,11 +51,11 @@ npm run build
 
 ## Current Status
 
-**Phase 1: Foundation** — monorepo scaffold, strict TypeScript, CI, server security foundation (`/healthz`, `/readyz`), design system tokens, `/design-preview`, landing page (`/`), `/privacy`, and `/terms` drafts are built. Auth, listings, search, requests, chat, and AI fair price features are **coming soon** in Phases 2–6.
+**Phase 2: Auth & Email** — Better Auth (Argon2id + MongoDB adapter), campus email domain allowlist, Redis + BullMQ email queue with DLQ, Brevo HTTP API provider, CSRF/rate limits, `/readyz` (MongoDB + Redis), profile & account deletion APIs, and auth/settings screens are built. Listings, search, requests, chat, and AI fair pricing are **coming soon** in Phases 3–6.
 
 - [x] Phase 0: Architecture, schema, API contract, and lifecycle plan (`docs/PLAN.md`)
 - [x] Phase 1: Foundation, design system preview, landing page, OG image, and draft legal pages
-- [ ] Phase 2: Auth and email (Better Auth + Argon2id + Brevo + Redis)
+- [x] Phase 2: Auth and email (Better Auth + Argon2id + Brevo + Redis + BullMQ)
 - [ ] Phase 3: Listings, signed photo uploads, and Atlas Search
 - [ ] Phase 4: Requests, atomic reservation transactions, and notifications
 - [ ] Phase 5: Real-time chat (Socket.IO)
