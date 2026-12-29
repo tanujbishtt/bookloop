@@ -5,21 +5,28 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",
+    "worker": "tsx watch src/worker.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
+    "start:worker": "node dist/worker.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
     "@bookloop/shared": "*",
+    "@node-rs/argon2": "2.2.2",
+    "better-auth": "1.7.30",
+    "bullmq": "6.7.14",
     "compression": "1.8.2",
     "cors": "2.8.6",
     "dotenv": "18.0.10",
     "express": "5.3.0",
     "helmet": "9.0.0",
+    "ioredis": "6.2.0",
     "mongoose": "9.13.5",
     "pino": "10.4.0",
     "pino-http": "11.0.0",
+    "rate-limiter-flexible": "11.8.0",
     "zod": "4.6.7"
   },
   "devDependencies": {

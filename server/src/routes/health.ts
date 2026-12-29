@@ -3,7 +3,7 @@ import type { ApiError, ApiSuccess } from '@bookloop/shared';
 
 export interface ReadinessChecks {
   checkMongo: () => Promise<boolean>;
-  // Phase 2 adds Redis readiness check here.
+  checkRedis?: () => Promise<boolean>;
 }
 
 export function createHealthRouter(checks: ReadinessChecks): Router {
@@ -24,15 +24,23 @@ export function createHealthRouter(checks: ReadinessChecks): Router {
 
   router.get('/readyz', async (req, res) => {
     const requestId = typeof req.id === 'string' ? req.id : 'unknown';
-    const mongoOk = await checks.checkMongo();
+    const [mongoOk, redisOk] = await Promise.all([
+      checks.checkMongo(),
+      checks.checkRedis ? checks.checkRedis() : Promise.resolve(true),
+    ]);
 
-    if (!mongoOk) {
+    const statusMap: Record<string, 'up' | 'down'> = {
+      mongo: mongoOk ? 'up' : 'down',
+      ...(checks.checkRedis ? { redis: redisOk ? 'up' : 'down' } : {}),
+    };
+
+    if (!mongoOk || !redisOk) {
       const payload: ApiError = {
         ok: false,
         error: {
           code: 'NOT_READY',
-          message: 'Database is not ready',
-          details: { mongo: 'down' },
+          message: 'One or more required services are not ready',
+          details: statusMap,
         },
         requestId,
       };
@@ -40,11 +48,11 @@ export function createHealthRouter(checks: ReadinessChecks): Router {
       return;
     }
 
-    const payload: ApiSuccess<{ status: 'ready'; checks: { mongo: 'up' } }> = {
+    const payload: ApiSuccess<{ status: 'ready'; checks: Record<string, 'up' | 'down'> }> = {
       ok: true,
       data: {
         status: 'ready',
-        checks: { mongo: 'up' },
+        checks: statusMap,
       },
       requestId,
     };

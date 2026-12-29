@@ -3,9 +3,16 @@
 Read this file at the start of every session. Keep it updated as work finishes.
 
 ## Current Phase
-- **Phase 1: Foundation** (`phase-1-foundation`) — complete locally; awaiting user review of full-page landing screenshots before pushing PR to `main`.
+- **Phase 2: Auth & Email** (`phase-2-auth-email`) — complete, PR opened for review.
+- **Next:** **Phase 3: Listings, Photos & Search** (`phase-3-listings-search`) — awaiting Phase 2 merge & approval.
 
 ## Finished Work
+- **Phase 2: Auth & Email**
+  - Pinned exact versions (`>= 2` weeks old): `better-auth@1.7.30`, `@node-rs/argon2@2.2.2`, `ioredis@6.2.0`, `bullmq@6.7.14`, `rate-limiter-flexible@11.8.0`.
+  - Shared Zod auth/profile/deletion schemas (`shared/src/user.ts`).
+  - Server: Argon2id password hasher (`server/src/lib/password.ts`), typed circuit breaker (`server/src/lib/circuit-breaker.ts`), Redis client + ping (`server/src/db/redis.ts`), `/readyz` updated to check MongoDB **and** Redis, CSRF guard (`Sec-Fetch-Site` + Origin/Referer), Redis-backed rate limiters (`auth`, `auth-email`, `users`), HTML-escaped Brevo HTTP API provider + BullMQ `email` queue + `email-dlq` dead-letter queue (`server/src/worker.ts`), Better Auth MongoDB adapter overridden with Argon2id + `ALLOWED_EMAIL_DOMAINS` hook + banned/deleted session block, `requireAuth`/`requireRole` middleware, and `/api/v1/users` (`GET /me`, `PATCH /me` strict, `GET /:id/public` login-gated without email/phone/role, `DELETE /me` password-confirmed anonymization + session revocation).
+  - Client: route-level code splitting (`React.lazy` + `Suspense`), `/signup`, `/login`, `/verify-email`, `/forgot-password`, `/reset-password`, `/settings/profile`, `/settings/account`, and `/` navbar `"Sign in"` link.
+  - Verified: `format:check`, `lint`, `typecheck`, **42/42 tests** (including `mongodb-memory-server` Better Auth + Argon2id + PII + RBAC + deletion integration tests), `build`, and browser checks at `360px`, `768px`, and `1440px`.
 - **Phase 0: Plan** (approved 2026-12-28)
   - Documented full architecture, schema, API/Socket.IO contracts, lifecycle rules, Atlas Search CI testing strategy, and visibility rules in `docs/PLAN.md`.
   - Updated `AGENTS.md` to reference `docs/PLAN.md`.

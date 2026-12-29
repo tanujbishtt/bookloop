@@ -97,13 +97,12 @@ export function LandingPage() {
           </nav>
 
           <div className="flex shrink-0 items-center gap-2">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setComingSoonFeature('Student sign-in')}
+            <Link
+              to="/login"
+              className="sketch-btn inline-flex items-center justify-center border-[1.5px] border-graphite bg-paper px-3.5 py-1.5 font-display text-[0.95rem] leading-none text-ink whitespace-nowrap shadow-[var(--shadow-ink-sm)] transition-[background-color,box-shadow,transform] duration-200 hover:bg-surface-soft hover:shadow-[var(--shadow-ink)] active:translate-x-[1px] active:translate-y-[1px]"
             >
-              Coming soon
-            </Button>
+              Sign in
+            </Link>
           </div>
         </div>
       </header>

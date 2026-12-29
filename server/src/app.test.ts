@@ -35,15 +35,64 @@ describe('server foundation', () => {
     expect(res.headers['content-security-policy']).toContain("font-src 'self'");
   });
 
-  it('checks MongoDB on /readyz (200 up, 503 down)', async () => {
-    const readyRes = await request(buildTestApp(true)).get('/readyz');
-    expect(readyRes.status).toBe(200);
-    expect(readyRes.body.data).toEqual({ status: 'ready', checks: { mongo: 'up' } });
+  it('checks MongoDB and Redis on /readyz (200 up, 503 if either is down)', async () => {
+    const make = (mongoOk: boolean, redisOk: boolean) => {
+      const env = parseEnv({
+        NODE_ENV: 'test',
+        PORT: '4000',
+        CLIENT_URL: 'http://localhost:5173',
+        MONGODB_URI: 'mongodb://127.0.0.1:27017/bookloop-test',
+        LOG_LEVEL: 'silent',
+      });
+      return createApp({
+        env,
+        logger: createLogger('silent'),
+        readinessChecks: {
+          checkMongo: async () => mongoOk,
+          checkRedis: async () => redisOk,
+        },
+      });
+    };
 
-    const downRes = await request(buildTestApp(false)).get('/readyz');
-    expect(downRes.status).toBe(503);
-    expect(downRes.body.ok).toBe(false);
-    expect(downRes.body.error.code).toBe('NOT_READY');
+    const readyRes = await request(make(true, true)).get('/readyz');
+    expect(readyRes.status).toBe(200);
+    expect(readyRes.body.data).toEqual({
+      status: 'ready',
+      checks: { mongo: 'up', redis: 'up' },
+    });
+
+    const mongoDownRes = await request(make(false, true)).get('/readyz');
+    expect(mongoDownRes.status).toBe(503);
+    expect(mongoDownRes.body.error.code).toBe('NOT_READY');
+
+    const redisDownRes = await request(make(true, false)).get('/readyz');
+    expect(redisDownRes.status).toBe(503);
+    expect(redisDownRes.body.error.details).toEqual({ mongo: 'up', redis: 'down' });
+  });
+
+  it('blocks cross-site CSRF requests on state-changing API routes', async () => {
+    const app = buildTestApp(true);
+
+    const crossSite = await request(app)
+      .post('/api/v1/users/me')
+      .set('Sec-Fetch-Site', 'cross-site')
+      .send({ name: 'Mallory' });
+    expect(crossSite.status).toBe(403);
+    expect(crossSite.body.error.code).toBe('CSRF_DENIED');
+
+    const badOrigin = await request(app)
+      .post('/api/v1/users/me')
+      .set('Origin', 'https://attacker.example')
+      .send({ name: 'Mallory' });
+    expect(badOrigin.status).toBe(403);
+    expect(['CORS_DENIED', 'CSRF_DENIED']).toContain(badOrigin.body.error.code);
+
+    const badReferer = await request(app)
+      .post('/api/v1/users/me')
+      .set('Referer', 'https://attacker.example/evil')
+      .send({ name: 'Mallory' });
+    expect(badReferer.status).toBe(403);
+    expect(badReferer.body.error.code).toBe('CSRF_DENIED');
   });
 
   it('allows configured CORS origin and denies unknown origins', async () => {

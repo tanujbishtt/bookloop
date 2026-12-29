@@ -1,28 +1,39 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import express, { type Express } from 'express';
+import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import compression from 'compression';
 import cors from 'cors';
 import helmet from 'helmet';
 import { pinoHttp } from 'pino-http';
 import type { Logger } from 'pino';
+import { toNodeHandler } from 'better-auth/node';
+import type { Db } from 'mongodb';
+import type { Redis } from 'ioredis';
 import type { ApiSuccess } from '@bookloop/shared';
 import type { AppEnv } from './config/env.js';
+import type { BookLoopAuth } from './auth/better-auth.js';
 import { AppError } from './lib/errors.js';
 import { requestIdMiddleware } from './middleware/request-id.js';
 import { rejectUnsafeKeys } from './middleware/sanitize.js';
+import { createCsrfGuard } from './middleware/csrf.js';
+import { createRateLimiter, rateLimitMiddleware } from './middleware/rate-limit.js';
+import { createAuthMiddleware } from './middleware/auth.js';
 import { createErrorHandler } from './middleware/error-handler.js';
 import { createHealthRouter, type ReadinessChecks } from './routes/health.js';
+import { createUsersRouter } from './routes/users.js';
 
 export interface CreateAppOptions {
   env: AppEnv;
   logger: Logger;
   readinessChecks: ReadinessChecks;
+  auth?: BookLoopAuth;
+  db?: Db;
+  redis?: Redis;
   clientDistPath?: string;
 }
 
 export function createApp(options: CreateAppOptions): Express {
-  const { env, logger, readinessChecks, clientDistPath } = options;
+  const { env, logger, readinessChecks, auth, db, redis, clientDistPath } = options;
   const app = express();
 
   app.disable('x-powered-by');
@@ -66,15 +77,12 @@ export function createApp(options: CreateAppOptions): Express {
     }),
   );
 
+  const allowedOrigins = [env.clientUrl, env.betterAuthUrl];
+
   app.use(
     cors({
       origin: (origin, callback) => {
-        // Allow same-origin / server-to-server requests with no Origin header
-        if (!origin) {
-          callback(null, true);
-          return;
-        }
-        if (origin === env.clientUrl) {
+        if (!origin || allowedOrigins.includes(origin)) {
           callback(null, true);
           return;
         }
@@ -88,7 +96,7 @@ export function createApp(options: CreateAppOptions): Express {
 
   app.use(compression());
 
-  // Enforce a hard request timeout so slow handlers never hang indefinitely
+  // Hard request timeout so slow handlers never hang indefinitely
   app.use((_req, res, next) => {
     const timer = setTimeout(() => {
       if (!res.headersSent) {
@@ -100,29 +108,84 @@ export function createApp(options: CreateAppOptions): Express {
     next();
   });
 
+  // CSRF check for all state-changing API requests (must run before auth handler too)
+  app.use('/api', createCsrfGuard(allowedOrigins));
+
+  // Rate limiters (Redis-backed in prod/dev, in-memory fallback when Redis is absent in unit tests)
+  const authLimiter = createRateLimiter(
+    { keyPrefix: 'auth', points: 30, durationSeconds: 60 },
+    redis,
+  );
+  const emailTriggerLimiter = createRateLimiter(
+    { keyPrefix: 'auth-email', points: 5, durationSeconds: 600 },
+    redis,
+  );
+  const profileLimiter = createRateLimiter(
+    { keyPrefix: 'users', points: 60, durationSeconds: 60 },
+    redis,
+  );
+
+  // Mount Better Auth BEFORE express.json() so it reads the raw request stream cleanly
+  if (auth) {
+    const authHandler = toNodeHandler(auth);
+    const enforceAuthLimit = rateLimitMiddleware(authLimiter);
+    const enforceEmailLimit = rateLimitMiddleware(emailTriggerLimiter);
+
+    app.use('/api/auth', (req: Request, res: Response, next: NextFunction) => {
+      void enforceAuthLimit(req, res, (err) => {
+        if (err) {
+          next(err);
+          return;
+        }
+        const isEmailTrigger =
+          req.method === 'POST' &&
+          (req.path.includes('send-verification-email') ||
+            req.path.includes('request-password-reset') ||
+            req.path.includes('forget-password'));
+        if (isEmailTrigger) {
+          void enforceEmailLimit(req, res, next);
+          return;
+        }
+        next();
+      });
+    });
+
+    app.all('/api/auth/{*splat}', authHandler);
+  }
+
   app.use(express.json({ limit: '1mb' }));
   app.use(express.urlencoded({ extended: false, limit: '1mb' }));
   app.use(rejectUnsafeKeys);
 
-  // Health & readiness probes
+  // Health & readiness probes (/readyz checks MongoDB + Redis in Phase 2+)
   app.use(createHealthRouter(readinessChecks));
 
-  // API v1 root status (feature routers mounted in Phases 2–7)
   app.get('/api/v1', (req, res) => {
     const requestId = typeof req.id === 'string' ? req.id : 'unknown';
     const payload: ApiSuccess<{ service: string; version: string; phase: number }> = {
       ok: true,
       data: {
         service: 'bookloop-api',
-        version: '0.1.0',
-        phase: 1,
+        version: '0.2.0',
+        phase: 2,
       },
       requestId,
     };
     res.status(200).json(payload);
   });
 
-  // Unknown API route -> JSON 404
+  if (auth && db) {
+    const { requireAuth } = createAuthMiddleware(auth, db);
+    app.use(
+      '/api/v1/users',
+      createUsersRouter({
+        db,
+        requireAuth,
+        rateLimitMiddleware: rateLimitMiddleware(profileLimiter),
+      }),
+    );
+  }
+
   app.use('/api', (_req, _res, next) => {
     next(new AppError(404, 'NOT_FOUND', 'API endpoint not found'));
   });
