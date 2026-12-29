@@ -218,6 +218,20 @@ export function createUsersRouter(options: UsersRouterOptions): Router {
       await accountsCol.deleteMany({ $or: userIdCandidates });
       await sessionsCol.deleteMany({ $or: userIdCandidates });
 
+      // Remove user's open listings (keep sold/exchanged anonymized) and expire pending uploads
+      await db
+        .collection('listings')
+        .updateMany(
+          { sellerId: user.id, status: { $in: ['available', 'reserved'] }, deletedAt: null },
+          { $set: { status: 'removed', reservedByRequestId: null, deletedAt: now } },
+        );
+      await db
+        .collection('uploads')
+        .updateMany(
+          { ownerId: user.id, status: 'pending' },
+          { $set: { status: 'deleted', expiresAt: null, purgedAt: null } },
+        );
+
       res.clearCookie('bookloop.session_token', { path: '/' });
       res.clearCookie('__Secure-bookloop.session_token', { path: '/' });
 

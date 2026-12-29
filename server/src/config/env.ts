@@ -37,6 +37,9 @@ const rawEnvSchema = z
     BREVO_API_KEY: z.string().optional().default(''),
     EMAIL_FROM: z.string().min(3).default('BookLoop <noreply@example.com>'),
     EMAIL_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(8000),
+    CLOUDINARY_CLOUD_NAME: z.string().optional().default(''),
+    CLOUDINARY_API_KEY: z.string().optional().default(''),
+    CLOUDINARY_API_SECRET: z.string().optional().default(''),
     SEARCH_BACKEND: searchBackendSchema.optional(),
     LOG_LEVEL: logLevelSchema.default('info'),
     REQUEST_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60000).default(15000),
@@ -83,6 +86,19 @@ const rawEnvSchema = z
           message: 'BETTER_AUTH_URL must use https:// in production',
         });
       }
+
+      if (
+        !data.CLOUDINARY_CLOUD_NAME.trim() ||
+        !data.CLOUDINARY_API_KEY.trim() ||
+        !data.CLOUDINARY_API_SECRET.trim()
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['CLOUDINARY_CLOUD_NAME'],
+          message:
+            'CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET are required in production',
+        });
+      }
     }
   });
 
@@ -99,6 +115,9 @@ export interface AppEnv {
   brevoApiKey: string;
   emailFrom: string;
   emailTimeoutMs: number;
+  cloudinaryCloudName: string;
+  cloudinaryApiKey: string;
+  cloudinaryApiSecret: string;
   searchBackend: z.infer<typeof searchBackendSchema>;
   logLevel: z.infer<typeof logLevelSchema>;
   requestTimeoutMs: number;
@@ -130,6 +149,9 @@ export function parseEnv(source: Record<string, string | undefined>): AppEnv {
     brevoApiKey: data.BREVO_API_KEY.trim(),
     emailFrom: data.EMAIL_FROM.trim(),
     emailTimeoutMs: data.EMAIL_TIMEOUT_MS,
+    cloudinaryCloudName: data.CLOUDINARY_CLOUD_NAME.trim(),
+    cloudinaryApiKey: data.CLOUDINARY_API_KEY.trim(),
+    cloudinaryApiSecret: data.CLOUDINARY_API_SECRET.trim(),
     searchBackend,
     logLevel: data.LOG_LEVEL,
     requestTimeoutMs: data.REQUEST_TIMEOUT_MS,

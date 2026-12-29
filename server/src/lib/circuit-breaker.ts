@@ -5,6 +5,8 @@ export interface CircuitBreakerOptions {
   failureThreshold?: number;
   resetTimeoutMs?: number;
   timeoutMs?: number;
+  /** Return false for caller/user errors (e.g. 400, 404) so they never trip the breaker. */
+  shouldCountFailure?: (err: unknown) => boolean;
 }
 
 export class CircuitOpenError extends Error {
@@ -25,6 +27,7 @@ export class CircuitBreaker {
   private readonly failureThreshold: number;
   private readonly resetTimeoutMs: number;
   private readonly timeoutMs: number;
+  private readonly shouldCountFailure: (err: unknown) => boolean;
 
   private state: CircuitState = 'closed';
   private consecutiveFailures = 0;
@@ -35,6 +38,7 @@ export class CircuitBreaker {
     this.failureThreshold = options.failureThreshold ?? 5;
     this.resetTimeoutMs = options.resetTimeoutMs ?? 30_000;
     this.timeoutMs = options.timeoutMs ?? 8_000;
+    this.shouldCountFailure = options.shouldCountFailure ?? (() => true);
   }
 
   public getState(): CircuitState {
@@ -71,10 +75,12 @@ export class CircuitBreaker {
       this.state = 'closed';
       return result;
     } catch (err) {
-      this.consecutiveFailures += 1;
-      if (this.state === 'half_open' || this.consecutiveFailures >= this.failureThreshold) {
-        this.state = 'open';
-        this.openedAt = Date.now();
+      if (this.shouldCountFailure(err)) {
+        this.consecutiveFailures += 1;
+        if (this.state === 'half_open' || this.consecutiveFailures >= this.failureThreshold) {
+          this.state = 'open';
+          this.openedAt = Date.now();
+        }
       }
       throw err;
     } finally {

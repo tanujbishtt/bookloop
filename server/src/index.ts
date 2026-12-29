@@ -9,6 +9,9 @@ import { connectMongo, disconnectMongo, pingMongo } from './db/mongo.js';
 import { createRedisClient, pingRedis } from './db/redis.js';
 import { createEmailQueueDispatcher } from './services/email/queue.js';
 import { createAuth } from './auth/better-auth.js';
+import { CloudinaryStorageProvider } from './services/uploads/cloudinary.js';
+import { createListingSearchRepository } from './services/search/listing-search.js';
+import { ListingCache } from './services/cache/listing-cache.js';
 import { createApp } from './app.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -46,6 +49,14 @@ async function start(): Promise<void> {
   const emailDispatcher = createEmailQueueDispatcher(queueRedis);
   const auth = createAuth({ db, env, emailDispatcher, logger });
 
+  const storage = new CloudinaryStorageProvider({
+    cloudName: env.cloudinaryCloudName,
+    apiKey: env.cloudinaryApiKey,
+    apiSecret: env.cloudinaryApiSecret,
+  });
+  const searchRepo = createListingSearchRepository(env.searchBackend);
+  const listingCache = new ListingCache(redis);
+
   const clientDistPath = path.resolve(__dirname, '../../client/dist');
   const app = createApp({
     env,
@@ -53,6 +64,9 @@ async function start(): Promise<void> {
     auth,
     db,
     redis,
+    storage,
+    searchRepo,
+    listingCache,
     readinessChecks: {
       checkMongo: () => pingMongo(),
       checkRedis: () => pingRedis(redis),
@@ -66,6 +80,7 @@ async function start(): Promise<void> {
         port: env.port,
         nodeEnv: env.nodeEnv,
         searchBackend: env.searchBackend,
+        cloudinaryConfigured: storage.isConfigured(),
         allowedDomainCount: env.allowedEmailDomains.length,
       },
       'BookLoop server listening',

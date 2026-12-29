@@ -38,6 +38,24 @@ const AccountSettingsPage = lazy(() =>
     default: m.AccountSettingsPage,
   })),
 );
+const BrowseBooksPage = lazy(() =>
+  import('./pages/books/BrowseBooksPage').then((m) => ({ default: m.BrowseBooksPage })),
+);
+const BookDetailPage = lazy(() =>
+  import('./pages/books/BookDetailPage').then((m) => ({ default: m.BookDetailPage })),
+);
+const ListingFormPage = lazy(() =>
+  import('./pages/books/ListingFormPage').then((m) => ({ default: m.ListingFormPage })),
+);
+const MyListingsPage = lazy(() =>
+  import('./pages/books/MyListingsPage').then((m) => ({ default: m.MyListingsPage })),
+);
+const SavedListingsPage = lazy(() =>
+  import('./pages/books/SavedListingsPage').then((m) => ({ default: m.SavedListingsPage })),
+);
+const SellerProfilePage = lazy(() =>
+  import('./pages/users/SellerProfilePage').then((m) => ({ default: m.SellerProfilePage })),
+);
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -71,6 +89,13 @@ export function App() {
             <Route path="/design-preview" element={<DesignPreviewPage />} />
             <Route path="/privacy" element={<PrivacyPage />} />
             <Route path="/terms" element={<TermsPage />} />
+            <Route path="/books" element={<BrowseBooksPage />} />
+            <Route path="/books/:id" element={<BookDetailPage />} />
+            <Route path="/books/:id/edit" element={<ListingFormPage />} />
+            <Route path="/sell" element={<ListingFormPage />} />
+            <Route path="/my-listings" element={<MyListingsPage />} />
+            <Route path="/saved" element={<SavedListingsPage />} />
+            <Route path="/users/:id" element={<SellerProfilePage />} />
             <Route path="/signup" element={<SignupPage />} />
             <Route path="/login" element={<LoginPage />} />
             <Route path="/verify-email" element={<VerifyEmailPage />} />

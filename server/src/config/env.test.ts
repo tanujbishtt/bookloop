@@ -18,6 +18,9 @@ const validProdEnv = {
   BREVO_API_KEY: 'xkeysib-test-placeholder-not-real',
   BETTER_AUTH_SECRET: '0123456789abcdef0123456789abcdef0123456789abcdef',
   BETTER_AUTH_URL: 'https://bookloop.example',
+  CLOUDINARY_CLOUD_NAME: 'bookloop-test',
+  CLOUDINARY_API_KEY: 'test-key',
+  CLOUDINARY_API_SECRET: 'test-secret',
 };
 
 describe('parseEnv', () => {

@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowLeftRight,
@@ -9,7 +8,7 @@ import {
   Search,
   Tag,
 } from 'lucide-react';
-import { Badge, Button, Card, HighlightNotice, Modal } from '../components/ui';
+import { Badge, Card } from '../components/ui';
 import { BookStack } from '../components/BookStack';
 import { CoffeeStain, GitHubIcon, SketchUnderline, StepArrow } from '../components/SketchDoodles';
 import { SiteFooter } from '../components/SiteFooter';
@@ -38,8 +37,6 @@ const FAQ_ITEMS = [
 ] as const;
 
 export function LandingPage() {
-  const [comingSoonFeature, setComingSoonFeature] = useState<string | null>(null);
-
   return (
     <div className="relative flex min-h-[100svh] flex-col overflow-x-clip bg-notebook">
       {/* Subtle decorative notebook coffee-ring stain (landing page ONLY) */}
@@ -130,27 +127,25 @@ export function LandingPage() {
             </p>
 
             <div className="flex flex-wrap items-center gap-3 pt-1">
-              <Button
-                variant="primary"
-                size="lg"
-                onClick={() => setComingSoonFeature('Browse books and search')}
+              <Link
+                to="/books"
+                className="sketch-btn inline-flex items-center justify-center gap-2 border-[1.5px] border-ink bg-accent px-5 py-3 font-display text-[1.125rem] leading-none text-paper whitespace-nowrap shadow-[var(--shadow-ink-sm)] transition-[background-color,box-shadow,transform] duration-200 hover:bg-accent-hover hover:shadow-[var(--shadow-ink)] active:translate-x-[1px] active:translate-y-[1px]"
               >
                 <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
                 Browse books
-              </Button>
-              <Button
-                variant="ghost"
-                size="lg"
-                onClick={() => setComingSoonFeature('Selling and listing books')}
+              </Link>
+              <Link
+                to="/sell"
+                className="sketch-btn inline-flex items-center justify-center gap-2 border-[1.5px] border-graphite bg-paper px-5 py-3 font-display text-[1.125rem] leading-none text-ink whitespace-nowrap shadow-[var(--shadow-ink-sm)] transition-[background-color,box-shadow,transform] duration-200 hover:bg-surface-soft hover:shadow-[var(--shadow-ink)] active:translate-x-[1px] active:translate-y-[1px]"
               >
                 <Tag className="h-4 w-4 shrink-0" aria-hidden="true" />
                 Sell a book
-              </Button>
+              </Link>
             </div>
 
             <p className="font-sans text-[0.875rem] text-graphite">
-              Books, student accounts, and AI fair pricing are not live yet — coming soon as each
-              phase ships.
+              Browse books and accounts are live in dev. Requests, chat, and AI fair pricing are
+              coming soon in Phases 4–6.
             </p>
           </div>
 
@@ -176,7 +171,7 @@ export function LandingPage() {
                 <span className="inline-flex h-10 w-10 items-center justify-center rounded-full border-[1.5px] border-ink bg-surface-soft text-ink">
                   <Search className="h-5 w-5" aria-hidden="true" />
                 </span>
-                <Badge tone="mono">Coming soon · Phase 3</Badge>
+                <Badge tone="mono">Live · Phase 3</Badge>
               </div>
               <h3 className="text-[1.625rem] leading-snug text-ink">
                 Find the right textbook fast
@@ -360,29 +355,6 @@ export function LandingPage() {
 
       {/* 7. Footer */}
       <SiteFooter />
-
-      {/* Honest Coming Soon modal (never pretends auth/listings work yet) */}
-      <Modal
-        open={comingSoonFeature !== null}
-        onClose={() => setComingSoonFeature(null)}
-        title="Coming soon"
-        footer={
-          <Button variant="ghost" onClick={() => setComingSoonFeature(null)}>
-            Close
-          </Button>
-        }
-      >
-        <div className="space-y-3">
-          <p>
-            <strong>{comingSoonFeature}</strong> is not built yet. BookLoop is currently in Phase 1
-            (foundation and design).
-          </p>
-          <HighlightNotice title="Planned rollout" variant="info">
-            Accounts and email verification arrive in Phase 2, listings and search in Phase 3,
-            requests in Phase 4, chat in Phase 5, and AI fair price guidance in Phase 6.
-          </HighlightNotice>
-        </div>
-      </Modal>
     </div>
   );
 }

@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { hashPasswordArgon2id, verifyPasswordArgon2id } from './password.js';
 import { CircuitBreaker, CircuitOpenError } from './circuit-breaker.js';
+import { AppError } from './errors.js';
+import { isCloudinaryProviderFailure } from '../services/uploads/cloudinary.js';
 import { renderEmailTemplate } from '../services/email/templates.js';
 import { BrevoEmailProvider, parseSender } from '../services/email/brevo.js';
 import { createLogger } from './logger.js';
@@ -47,6 +49,42 @@ describe('CircuitBreaker', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('does not trip when shouldCountFailure returns false for user/4xx errors', async () => {
+    const breaker = new CircuitBreaker({
+      name: 'cloudinary-test',
+      failureThreshold: 3,
+      resetTimeoutMs: 1000,
+      timeoutMs: 500,
+      shouldCountFailure: isCloudinaryProviderFailure,
+    });
+
+    // 6 consecutive user/4xx errors MUST keep the circuit closed
+    for (let i = 0; i < 6; i += 1) {
+      await expect(
+        breaker.execute(async () => {
+          throw new AppError(400, 'INVALID_FILE_TYPE', 'Bad image type');
+        }),
+      ).rejects.toThrow('Bad image type');
+      await expect(
+        breaker.execute(async () => {
+          throw { http_code: 404, message: 'Not found' };
+        }),
+      ).rejects.toMatchObject({ http_code: 404 });
+    }
+    expect(breaker.getState()).toBe('closed');
+    expect(await breaker.execute(async () => 'still-healthy')).toBe('still-healthy');
+
+    // Genuine 5xx provider faults DO trip the breaker
+    for (let i = 0; i < 3; i += 1) {
+      await expect(
+        breaker.execute(async () => {
+          throw { http_code: 500, message: 'Provider down' };
+        }),
+      ).rejects.toMatchObject({ http_code: 500 });
+    }
+    expect(breaker.getState()).toBe('open');
   });
 });
 

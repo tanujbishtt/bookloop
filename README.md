@@ -51,12 +51,12 @@ npm run build
 
 ## Current Status
 
-**Phase 2: Auth & Email** — Better Auth (Argon2id + MongoDB adapter), campus email domain allowlist, Redis + BullMQ email queue with DLQ, Brevo HTTP API provider, CSRF/rate limits, `/readyz` (MongoDB + Redis), profile & account deletion APIs, and auth/settings screens are built. Listings, search, requests, chat, and AI fair pricing are **coming soon** in Phases 3–6.
+**Phase 3: Listings, Photos & Search** — Better Auth (Argon2id), Redis + BullMQ email (Brevo), signed Cloudinary uploads (owner-tracked, WebP, EXIF stripped), listings CRUD with `Idempotency-Key` and reserved lock, Atlas Search + fallback adapter, Redis caching, OG meta tag injection, and browse/detail/sell/saved/profile pages are built. Requests, real-time chat, and AI fair pricing are **coming soon** in Phases 4–6.
 
 - [x] Phase 0: Architecture, schema, API contract, and lifecycle plan (`docs/PLAN.md`)
 - [x] Phase 1: Foundation, design system preview, landing page, OG image, and draft legal pages
 - [x] Phase 2: Auth and email (Better Auth + Argon2id + Brevo + Redis + BullMQ)
-- [ ] Phase 3: Listings, signed photo uploads, and Atlas Search
+- [x] Phase 3: Listings, signed photo uploads, and Atlas Search (+ fallback CI adapter)
 - [ ] Phase 4: Requests, atomic reservation transactions, and notifications
 - [ ] Phase 5: Real-time chat (Socket.IO)
 - [ ] Phase 6: AI fair price range (formula + Gemini condition check)
