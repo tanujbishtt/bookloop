@@ -3,10 +3,19 @@
 Read this file at the start of every session. Keep it updated as work finishes.
 
 ## Current Phase
-- **Phase 2: Auth & Email** (`phase-2-auth-email`) — complete, PR opened for review.
-- **Next:** **Phase 3: Listings, Photos & Search** (`phase-3-listings-search`) — awaiting Phase 2 merge & approval.
+- **Phase 3: Listings, Signed Photos & Search** (`phase-3-listings-search`) — complete, PR opened for review.
+- **Next:** **Phase 4: Requests, Status Flow & Notifications** (`phase-4-requests`) — awaiting Phase 3 merge & approval.
 
 ## Finished Work
+- **Phase 3: Listings, Signed Photo Uploads & Search**
+  - Pinned `cloudinary@2.12.0` (published `2026-12-15`); shared listing/upload/search Zod schemas (`shared/src/listing.ts`).
+  - Mongoose models & indexes: `uploads`, `listings`, `savedListings`, `idempotencyKeys` (24h TTL).
+  - Signed Cloudinary upload provider (`server/src/services/uploads/cloudinary.ts`, timeout + circuit breaker, WebP + EXIF strip, owner-scoped `publicId`) + `/api/v1/uploads` (`sign`, `confirm`, `delete`).
+  - `ListingSearchRepository` (`AtlasListingSearch` pure `$search` pipeline builder + `RegexFallbackListingSearch` dev/CI adapter blocked in prod) + versioned Redis `ListingCache` (O(1) invalidation).
+  - `/api/v1/listings`: `GET /`, `/popular`, `/mine`, `/saved`, `/by-seller/:sellerId` (auth required), `/:id` (logged-out omits seller & `meetupArea`), `POST /` (`Idempotency-Key`, verified `uploadIds[]` only), `PATCH /:id` (blocks price/type edits while `reserved` with `409`), `DELETE /:id` (blocks `reserved` with `409`), save/unsave toggle, Express HTML OG meta injection on `GET /books/:id`.
+  - Updated `DELETE /api/v1/users/me` to soft-delete open listings & expire pending uploads via injected `db` handle.
+  - Client (code-split): `/books`, `/books/:id` (optimistic save with rollback, login-gated seller & `meetupArea`), `/sell` & `/books/:id/edit`, `/my-listings`, `/saved`, `/users/:id` (auth required), updated landing links.
+  - Verified: `format:check`, `lint`, `typecheck`, **46/46 tests**, `build`, and browser checks at `360px`, `768px`, and `1440px`.
 - **Phase 2: Auth & Email**
   - Pinned exact versions (`>= 2` weeks old): `better-auth@1.7.30`, `@node-rs/argon2@2.2.2`, `ioredis@6.2.0`, `bullmq@6.7.14`, `rate-limiter-flexible@11.8.0`.
   - Shared Zod auth/profile/deletion schemas (`shared/src/user.ts`).
