@@ -7,11 +7,18 @@ import helmet from 'helmet';
 import { pinoHttp } from 'pino-http';
 import type { Logger } from 'pino';
 import { toNodeHandler } from 'better-auth/node';
+import { Types } from 'mongoose';
 import type { Db } from 'mongodb';
 import type { Redis } from 'ioredis';
 import type { ApiSuccess } from '@bookloop/shared';
 import type { AppEnv } from './config/env.js';
 import type { BookLoopAuth } from './auth/better-auth.js';
+import type { ImageStorageProvider } from './services/uploads/cloudinary.js';
+import type { ListingSearchRepository } from './services/search/listing-search.js';
+import type { ListingCache } from './services/cache/listing-cache.js';
+import { ListingModel } from './models/listing.js';
+import { toPublicListingDTO } from './services/listings/dto.js';
+import { injectListingMetaTags } from './lib/og-inject.js';
 import { AppError } from './lib/errors.js';
 import { requestIdMiddleware } from './middleware/request-id.js';
 import { rejectUnsafeKeys } from './middleware/sanitize.js';
@@ -21,6 +28,8 @@ import { createAuthMiddleware } from './middleware/auth.js';
 import { createErrorHandler } from './middleware/error-handler.js';
 import { createHealthRouter, type ReadinessChecks } from './routes/health.js';
 import { createUsersRouter } from './routes/users.js';
+import { createUploadsRouter } from './routes/uploads.js';
+import { createListingsRouter } from './routes/listings.js';
 
 export interface CreateAppOptions {
   env: AppEnv;
@@ -29,11 +38,25 @@ export interface CreateAppOptions {
   auth?: BookLoopAuth;
   db?: Db;
   redis?: Redis;
+  storage?: ImageStorageProvider;
+  searchRepo?: ListingSearchRepository;
+  listingCache?: ListingCache;
   clientDistPath?: string;
 }
 
 export function createApp(options: CreateAppOptions): Express {
-  const { env, logger, readinessChecks, auth, db, redis, clientDistPath } = options;
+  const {
+    env,
+    logger,
+    readinessChecks,
+    auth,
+    db,
+    redis,
+    storage,
+    searchRepo,
+    listingCache,
+    clientDistPath,
+  } = options;
   const app = express();
 
   app.disable('x-powered-by');
@@ -65,7 +88,7 @@ export function createApp(options: CreateAppOptions): Express {
           styleSrc: ["'self'", "'unsafe-inline'"],
           imgSrc: ["'self'", 'data:', 'https://res.cloudinary.com'],
           fontSrc: ["'self'", 'data:'],
-          connectSrc: ["'self'"],
+          connectSrc: ["'self'", 'https://api.cloudinary.com'],
           objectSrc: ["'none'"],
           frameAncestors: ["'none'"],
           baseUri: ["'self'"],
@@ -124,6 +147,14 @@ export function createApp(options: CreateAppOptions): Express {
     { keyPrefix: 'users', points: 60, durationSeconds: 60 },
     redis,
   );
+  const uploadsLimiter = createRateLimiter(
+    { keyPrefix: 'uploads', points: 20, durationSeconds: 60 },
+    redis,
+  );
+  const searchLimiter = createRateLimiter(
+    { keyPrefix: 'search', points: 60, durationSeconds: 60 },
+    redis,
+  );
 
   // Mount Better Auth BEFORE express.json() so it reads the raw request stream cleanly
   if (auth) {
@@ -166,8 +197,8 @@ export function createApp(options: CreateAppOptions): Express {
       ok: true,
       data: {
         service: 'bookloop-api',
-        version: '0.2.0',
-        phase: 2,
+        version: '0.3.0',
+        phase: 3,
       },
       requestId,
     };
@@ -175,7 +206,8 @@ export function createApp(options: CreateAppOptions): Express {
   });
 
   if (auth && db) {
-    const { requireAuth } = createAuthMiddleware(auth, db);
+    const { requireAuth, optionalAuth } = createAuthMiddleware(auth, db);
+
     app.use(
       '/api/v1/users',
       createUsersRouter({
@@ -184,16 +216,65 @@ export function createApp(options: CreateAppOptions): Express {
         rateLimitMiddleware: rateLimitMiddleware(profileLimiter),
       }),
     );
+
+    if (storage) {
+      app.use(
+        '/api/v1/uploads',
+        createUploadsRouter({
+          storage,
+          requireAuth,
+          rateLimitMiddleware: rateLimitMiddleware(uploadsLimiter),
+        }),
+      );
+    }
+
+    if (searchRepo && listingCache) {
+      app.use(
+        '/api/v1/listings',
+        createListingsRouter({
+          db,
+          searchRepo,
+          cache: listingCache,
+          requireAuth,
+          optionalAuth,
+          searchRateLimit: rateLimitMiddleware(searchLimiter),
+        }),
+      );
+    }
   }
 
   app.use('/api', (_req, _res, next) => {
     next(new AppError(404, 'NOT_FOUND', 'API endpoint not found'));
   });
 
-  // Serve built client in production (first-party cookies)
+  // Serve built client in production (first-party cookies + OG tag injection for /books/:id)
   if (clientDistPath && fs.existsSync(clientDistPath)) {
-    app.use(express.static(clientDistPath, { index: false, maxAge: '1d' }));
     const indexHtmlPath = path.join(clientDistPath, 'index.html');
+    const cachedIndexHtml = fs.existsSync(indexHtmlPath)
+      ? fs.readFileSync(indexHtmlPath, 'utf8')
+      : '';
+
+    app.get('/books/:id', async (req, res, next) => {
+      try {
+        const id = String(req.params.id ?? '');
+        if (cachedIndexHtml && Types.ObjectId.isValid(id)) {
+          const doc = await ListingModel.findOne({ _id: id, deletedAt: null }).exec();
+          if (doc) {
+            const pageUrl = `${env.clientUrl}/books/${id}`;
+            const html = injectListingMetaTags(cachedIndexHtml, toPublicListingDTO(doc), pageUrl);
+            res.status(200).type('html').send(html);
+            return;
+          }
+        }
+        res.sendFile(indexHtmlPath, (err) => {
+          if (err) next(err);
+        });
+      } catch (err) {
+        next(err);
+      }
+    });
+
+    app.use(express.static(clientDistPath, { index: false, maxAge: '1d' }));
     app.get(/^(?!\/api(?:\/|$)).*/, (_req, res, next) => {
       res.sendFile(indexHtmlPath, (err) => {
         if (err) next(err);

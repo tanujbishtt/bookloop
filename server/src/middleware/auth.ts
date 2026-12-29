@@ -100,6 +100,19 @@ export function createAuthMiddleware(auth: BookLoopAuth, db: Db) {
       }
     },
 
+    async optionalAuth(req: Request, _res: Response, next: NextFunction): Promise<void> {
+      try {
+        const user = await loadCurrentUser(req);
+        if (user) {
+          req.currentUser = user;
+        }
+        next();
+      } catch {
+        // Optional auth degrades gracefully to logged-out view on transient lookup failure
+        next();
+      }
+    },
+
     requireRole(role: UserRole) {
       return (req: Request, _res: Response, next: NextFunction): void => {
         if (!req.currentUser) {
