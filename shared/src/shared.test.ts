@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   cursorQuerySchema,
+  deleteAccountSchema,
   formatInr,
   isEmailDomainAllowed,
   parseAllowedDomains,
   roundPaiseToNearest10Rupees,
   rupeesToPaise,
+  signupFormSchema,
+  updateProfileSchema,
 } from './index.js';
 
 describe('currency helpers', () => {
@@ -58,5 +61,47 @@ describe('cursor pagination schema', () => {
     });
     expect(() => cursorQuerySchema.parse({ limit: 51 })).toThrow();
     expect(() => cursorQuerySchema.parse({ limit: 0 })).toThrow();
+  });
+});
+
+describe('user and auth schemas', () => {
+  it('enforces minimum password length on signup', () => {
+    expect(() =>
+      signupFormSchema.parse({ name: 'Asha', email: 'asha@geu.ac.in', password: 'short' }),
+    ).toThrow(/at least 10/);
+    expect(
+      signupFormSchema.parse({
+        name: 'Asha',
+        email: 'asha@geu.ac.in',
+        password: 'a-strong-passphrase',
+      }),
+    ).toEqual({
+      name: 'Asha',
+      email: 'asha@geu.ac.in',
+      password: 'a-strong-passphrase',
+    });
+  });
+
+  it('rejects privileged or unknown fields in updateProfileSchema', () => {
+    expect(() => updateProfileSchema.parse({ name: 'Asha', role: 'admin' })).toThrow();
+    expect(() => updateProfileSchema.parse({ isBanned: false })).toThrow();
+    expect(() => updateProfileSchema.parse({ email: 'other@geu.ac.in' })).toThrow();
+    expect(
+      updateProfileSchema.parse({
+        campus: 'Main Campus',
+        notificationPrefs: { emailOnRequest: false },
+      }),
+    ).toEqual({
+      campus: 'Main Campus',
+      notificationPrefs: { emailOnRequest: false },
+    });
+  });
+
+  it('requires DELETE confirmation text for account deletion', () => {
+    expect(() => deleteAccountSchema.parse({ password: 'pw', confirmText: 'delete' })).toThrow();
+    expect(deleteAccountSchema.parse({ password: 'pw', confirmText: 'DELETE' })).toEqual({
+      password: 'pw',
+      confirmText: 'DELETE',
+    });
   });
 });
