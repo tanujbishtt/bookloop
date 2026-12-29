@@ -1,0 +1,36 @@
+{
+  "name": "bookloop",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "shared",
+    "server",
+    "client"
+  ],
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "dev:server": "npm run build -w @bookloop/shared && npm run dev -w @bookloop/server",
+    "dev:client": "npm run build -w @bookloop/shared && npm run dev -w @bookloop/client",
+    "build": "npm run build -w @bookloop/shared && npm run build -w @bookloop/server && npm run build -w @bookloop/client",
+    "typecheck": "npm run build -w @bookloop/shared && npm run typecheck -w @bookloop/shared && npm run typecheck -w @bookloop/server && npm run typecheck -w @bookloop/client",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "npm run build -w @bookloop/shared && npm run test -w @bookloop/shared && npm run test -w @bookloop/server && npm run test -w @bookloop/client",
+    "test:shared": "npm run test -w @bookloop/shared",
+    "test:server": "npm run test -w @bookloop/server",
+    "test:client": "npm run test -w @bookloop/client"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.17.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "eslint-plugin-react-refresh": "0.5.8",
+    "globals": "17.15.0",
+    "prettier": "3.10.3",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.76.0"
+  }
+}

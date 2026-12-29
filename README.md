@@ -23,21 +23,43 @@ College students often pay high prices for new textbooks every semester, while b
 
 | Layer | Technology |
 | :--- | :--- |
-| Frontend | React, Tailwind CSS |
-| Backend | Node.js, Express |
-| Database | MongoDB |
-| AI Feature | LLM API |
+| Frontend | React, Vite, Tailwind CSS, React Router, TanStack Query (TypeScript) |
+| Backend | Node.js, Express, Mongoose, Socket.IO (TypeScript) |
+| Database & Cache | MongoDB Atlas (with Atlas Search), Redis, BullMQ |
+| Auth & Media | Better Auth (Argon2id), Cloudinary, Brevo HTTP Email API |
+| AI Feature | Gemini API (behind a server-side provider interface) |
 
 ## Setup Steps
 
-Setup and installation steps are **not available yet** because the project is still in the planning stage. Instructions will be added once the initial application scaffold is created.
+```bash
+npm install
+cp .env.example .env   # Set MONGODB_URI and ALLOWED_EMAIL_DOMAINS locally
+npm run dev:client     # Starts Vite client on http://localhost:5173
+npm run dev:server     # Starts Express API on http://localhost:4000
+```
+
+Verification commands:
+
+```bash
+npm run lint
+npm run format:check
+npm run typecheck
+npm test
+npm run build
+```
 
 ## Current Status
 
-**Planning — no application code yet.**
+**Phase 1: Foundation** — monorepo scaffold, strict TypeScript, CI, server security foundation (`/healthz`, `/readyz`), design system tokens, `/design-preview`, landing page (`/`), `/privacy`, and `/terms` drafts are built. Auth, listings, search, requests, chat, and AI fair price features are **coming soon** in Phases 2–6.
 
-- [x] Week 1: Development environment setup, public repository initialized, project brief finalized
-- [ ] Week 2+: Project scaffolding, core UI, backend API, and AI pricing integration
+- [x] Phase 0: Architecture, schema, API contract, and lifecycle plan (`docs/PLAN.md`)
+- [x] Phase 1: Foundation, design system preview, landing page, OG image, and draft legal pages
+- [ ] Phase 2: Auth and email (Better Auth + Argon2id + Brevo + Redis)
+- [ ] Phase 3: Listings, signed photo uploads, and Atlas Search
+- [ ] Phase 4: Requests, atomic reservation transactions, and notifications
+- [ ] Phase 5: Real-time chat (Socket.IO)
+- [ ] Phase 6: AI fair price range (formula + Gemini condition check)
+- [ ] Phase 7–9: Moderation/admin, hardening, and deployment
 
 ---
 

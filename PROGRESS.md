@@ -1,0 +1,41 @@
+# BookLoop Progress
+
+Read this file at the start of every session. Keep it updated as work finishes.
+
+## Current Phase
+- **Phase 1: Foundation** (`phase-1-foundation`) — complete locally; awaiting user review of full-page landing screenshots before pushing PR to `main`.
+
+## Finished Work
+- **Phase 0: Plan** (approved 2026-12-28)
+  - Documented full architecture, schema, API/Socket.IO contracts, lifecycle rules, Atlas Search CI testing strategy, and visibility rules in `docs/PLAN.md`.
+  - Updated `AGENTS.md` to reference `docs/PLAN.md`.
+  - Applied approved `DESIGN.md` fixes (ghost button `#0E2A5C`, H1 `2.5rem`, yellow border/text + saturation exemption, Patrick Hand + Nunito + JetBrains Mono via `@fontsource`, light mode only, static PNG OG image).
+- **Phase 1: Foundation (Part 1 — Scaffold & Design Preview)**
+  - Connected repo to `https://github.com/tanujbishtt/bookloop`, pulled `README.md` without overwriting local files, created branch `phase-1-foundation`.
+  - Scaffolded npm workspaces (`shared/`, `server/`, `client/`) with strict TypeScript (`6.0.3`), ESLint 10, Prettier, Vitest 5, and GitHub Actions CI (`.github/workflows/ci.yml`).
+  - Pinned exact stable versions published on or before `2026-12-14` (≥ 2 weeks old).
+  - Built `@bookloop/shared`: enums, INR integer paise helpers, exact email domain allowlist helpers, cursor pagination schema, API envelope types + unit tests (7/7 passing).
+  - Built `@bookloop/server`: Zod env validation (`ALLOWED_EMAIL_DOMAINS` empty allowed in dev/test only, fails startup in prod; `SEARCH_BACKEND=fallback` blocked in prod), Pino logger with redaction, request IDs, Helmet + strict CSP (no external font CDNs), strict CORS, compression, request timeout, NoSQL operator/prototype-pollution rejection (`$`, `.`, `filter[$gt]`, `__proto__`), MongoDB connection (`sanitizeFilter: true`), `/healthz`, `/readyz` (MongoDB only; Redis added in Phase 2), central error handler + tests (10/10 passing).
+  - Built `@bookloop/client`: Tailwind v4 tokens from `DESIGN.md`, self-hosted `@fontsource` fonts (Patrick Hand, Nunito, JetBrains Mono), base UI components (`Button`, `Input`, `Textarea`, `Select`, `Card`, `Badge`, `HighlightNotice`, `Skeleton`, `EmptyState`, `ErrorState`, `Modal`), `/design-preview`, and component tests (4/4 passing).
+  - Browser-verified `/design-preview` at `360px`, `768px`, and `1440px` with 0 console errors, 0 failed network requests, single-line buttons, and zero horizontal overflow (fixed 360px badge overflow & header badge hiding caught in verification).
+  - Revised `/design-preview` per review feedback: organic hand-drawn borders, ink-blue offset shadows, subtle inline SVG doodles & arrow pointing at the taped card, slight card tilt (forms stay straight and calm), solid red restricted to one main CTA + errors (`Cancel request`, `Clear filters`, `Disabled` are outline), removed green in favor of ink-blue `Available` badge with icon, yellow reserved for warnings/highlights only (privacy notice uses neutral style), removed unapproved `"Reserved: expires today"` copy (replaced with `"Listing locked while reserved"`), added inline SVG cover photo + author + condition + type to the book card, and verified all 8 `.woff2` font files (Patrick Hand, Nunito, JetBrains Mono) returned HTTP 200.
+  - Completed rest of Phase 1: removed duplicate `Type:` line on `FeaturedBookCard`, added `CompactBookCard` + `CompactBookCardSkeleton` for search results, styled disabled buttons neutral grey, moved coffee-ring stains to landing page only, generated `client/public/favicon.svg` and exact `1200×630` `client/public/og-image.png`, built Landing Page (`/` with CSS book stack, asymmetric features, 3 hand-drawn steps, FAQ, honest "Coming soon" modal, real footer with `tanujb522@gmail.com` + GitHub), draft `/privacy` and `/terms` pages (mentioning Brevo, Cloudinary, and Gemini as planned services), updated `README.md`, and verified all checks (`format:check`, `lint`, `typecheck`, 28/28 tests, `build`) + browser checks at `360px`, `768px`, and `1440px`.
+
+## Key Decisions
+- College students only, single campus at launch. `ALLOWED_EMAIL_DOMAINS` (comma-separated): empty allows any verified email in `development` only; **fails startup** in `production`.
+- Buyers can chat **before** sending a request. One conversation per `(listingId, buyerId)` pair (unique index), rate-limited, with block and report.
+- Exchange offers with `offeredListingId` reserve/release/complete both listings atomically in MongoDB transactions.
+- Reserved listings lock price/type/status edits and block direct owner delete (`409 Conflict`). Admin removal, ban, and account deletion run transaction cleanup (ban/delete also revoke sessions and disconnect Socket.IO sockets).
+- Uploads tracked in `uploads` collection with owner ID; listings accept only verified `uploadIds`, never arbitrary URLs.
+- `publicationYear` is optional on listings, required for fair price estimates.
+- Logged-out visitors can browse/search and view listing details + OG tags; seller profile and `meetupArea` require login.
+- `/readyz` checks MongoDB only in Phase 1; Redis is added in Phase 2.
+- INR (`₹`), stored as integer paise.
+- Providers: MongoDB Atlas, Redis (Phase 2+), Cloudinary (Phase 3), Brevo HTTP API (Phase 2), Gemini API behind interface (Phase 6).
+- Self-hosted fonts via `@fontsource`. Light mode only. Static `1200×630` PNG OG image.
+- Footer contact: `tanujb522@gmail.com`. Social: GitHub only.
+
+## Open Items
+- Phase 1 checkpoint: user reviews `/design-preview` at 360px, 768px, and 1440px before landing page is built.
+- User needs to create free MongoDB Atlas M0 cluster and put `MONGODB_URI` + `ALLOWED_EMAIL_DOMAINS` into local `.env` (never commit `.env`).
+- Later phases: Redis (Phase 2), Brevo (Phase 2), Cloudinary (Phase 3), Gemini API (Phase 6).
