@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { LandingPage } from './LandingPage';
@@ -6,7 +6,7 @@ import { PrivacyPage } from './PrivacyPage';
 import { TermsPage } from './TermsPage';
 
 describe('Landing, Privacy, and Terms pages', () => {
-  it('shows honest Coming soon state and real footer links on LandingPage', () => {
+  it('links to /books and /sell and shows real footer links on LandingPage', () => {
     render(
       <MemoryRouter>
         <LandingPage />
@@ -16,6 +16,8 @@ describe('Landing, Privacy, and Terms pages', () => {
     expect(
       screen.getByRole('heading', { name: /Pass textbooks on without the guesswork/i }),
     ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Browse books/i })).toHaveAttribute('href', '/books');
+    expect(screen.getByRole('link', { name: /Sell a book/i })).toHaveAttribute('href', '/sell');
     expect(screen.getByRole('link', { name: /tanujb522@gmail\.com/i })).toHaveAttribute(
       'href',
       'mailto:tanujb522@gmail.com',
@@ -25,9 +27,6 @@ describe('Landing, Privacy, and Terms pages', () => {
       'https://github.com/tanujbishtt/bookloop',
     );
     expect(screen.getByText(/Copyright 2026 BookLoop/i)).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: /Browse books/i }));
-    expect(screen.getByRole('dialog')).toHaveTextContent(/not built yet/i);
   });
 
   it('labels PrivacyPage as a draft and lists Brevo, Cloudinary, and Gemini as planned', () => {
